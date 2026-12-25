@@ -18,7 +18,13 @@ from wenyi_pdf.rules import correct, paragraphs_of, structure_page
 from wenyi_pdf.rules.fonts import describe, spelled
 from wenyi_pdf.rules.formulas import mark_formulas
 from wenyi_pdf.rules.lists import marker_of, name_bullets
-from wenyi_pdf.rules.marks import find_accents, find_apostrophes, find_fractions, mark_words
+from wenyi_pdf.rules.marks import (
+    find_accents,
+    find_apostrophes,
+    find_bars,
+    find_fractions,
+    mark_words,
+)
 
 TEXT = Font("AdvPSTim", False, False, True, False, False)
 SLANTED = Font("AdvPSTim-I", False, True, True, False, False)
@@ -266,6 +272,47 @@ def test_a_bar_in_the_middle_of_a_line_makes_a_fraction():
 )
 def test_other_lines_between_words_are_no_bars_of_fractions(above, bar, line):
     assert stacked(above, "2", bar, line) == [False, False]
+
+
+def bars(*places: tuple[float, float, float], label: str = "text", more: tuple = ()) -> list[Word]:
+    """Upright strokes at (x, top, bottom), one line with a wide gap from 65 to 90."""
+    strokes = [Stroke(Box(x, y0, x, y1), False, (), 0, True) for x, y0, y1 in places]
+    page = Page(0, 400, 400, (1, 0, 0, 1, 0, 0), [], [*strokes, *more], [])
+    words = [word("2.1", 50), word("Results", 90)]
+    return find_bars(words, page, [region(label, (40, 80, 200, 110))])
+
+
+def test_an_upright_stroke_between_two_words_is_a_sign():
+    (bar,) = bars((77, 92, 100))
+    assert bar.text == "|" and bar.bar is not None and not bar.formula
+    line = Line([word("2.1", 50), word("Results", 90), bar])
+    assert line.text == "2.1 | Results"
+
+
+@pytest.mark.parametrize(
+    "stroke",
+    [
+        (88, 92, 100),  # The bar of |x| is close to what it encloses.
+        (77, 86, 104),  # As high as the row of a table.
+        (77, 98, 101),  # The tick of a scale,
+        (77, 95.5, 103.5),  # and one that hangs down from the line.
+        (300, 92, 100),  # Far from all words.
+    ],
+)
+def test_other_upright_strokes_are_no_signs(stroke):
+    assert bars(stroke) == []
+
+
+def test_the_lines_of_tables_and_charts_are_no_signs():
+    assert bars((77, 92, 100), label="table") == [] == bars((77, 92, 100), label="chart")
+    crossing = Stroke(Box(40, 100, 200, 100), True, (), 1, True)
+    assert bars((77, 92, 100), more=(crossing,)) == []
+
+
+def test_a_stroke_at_the_end_of_a_line_must_look_like_the_others():
+    alike, other = (140, 92, 100), (140, 93, 100)
+    assert len(bars((77, 92, 100), alike)) == 2
+    assert len(bars((77, 92, 100), other)) == 1 and bars(alike) == []
 
 
 @pytest.mark.parametrize(

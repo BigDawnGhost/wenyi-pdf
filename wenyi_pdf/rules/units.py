@@ -48,11 +48,24 @@ def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
                     continue
             group = "text" if block.table is None else f"table {page.index + 1}.{block.table}"
             unit = wy.Unit(text, {"page": page.index + 1}, id=name, group=group, role=block.role)
-            paragraph = Paragraph(unit, look, block.role, [chain], whole, objects)
+            apart = _apart(chain)
+            paragraph = Paragraph(unit, look, block.role, [chain], whole, objects, apart)
             found.append(paragraph)
             if block.role in ("header", "footer"):
                 heads[block.role, text.text] = paragraph
     return found
+
+
+def _apart(chain: list[Block]) -> float:
+    """How far words keep from the bars drawn between them. Behind it may stand an icon."""
+    gaps = [
+        (right.box.x0 - bar.box.x1) / line.size
+        for block in chain
+        for line in block.lines
+        for bar, right in zip(line.words, line.words[1:])
+        if bar.bar is not None
+    ]
+    return round(min(gaps, default=0.0), 2)
 
 
 def _vocabulary(pages: list[PageLayout]) -> Counter[str]:

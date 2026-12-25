@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import pytest
 from pages import region, write_pdf
 
 from wenyi_pdf.pdf.read import read_pages
 from wenyi_pdf.rules import correct, paragraphs_of, structure_page
+from wenyi_pdf.typeset.frames import columns_of
+from wenyi_pdf.typeset.job import make_job
 
 
 def layout(path, *regions):
@@ -102,3 +105,57 @@ def test_a_formula_at_the_end_of_a_page_stays_within_its_sentence(tmp_path):
     )
     (paragraph,) = paragraphs_of(pages)
     assert paragraph.unit.text.text == "For every number we put\ufffcwhere the letter is fixed."
+
+
+@pytest.mark.parametrize(
+    ("label", "align", "room"),
+    [
+        ("reference_content", "right", 250),  # As wide as the column it stands in.
+        ("algorithm", "left", 63),  # Code says nothing: some of the margin is all there is.
+    ],
+)
+def test_a_page_of_references_has_columns(tmp_path, label, align, room):
+    """Every digit is five points wide, so both lines and the footer end at 300."""
+    lines = f"({'1234567890' * 5}) Tj 0 -12 Td ({'1234567890' * 5}) Tj"
+    content = f"BT /F1 10 Tf 50 350 Td {lines} 226.67 -298 Td (3 of 9) Tj ET"
+    pages = layout(
+        write_pdf(tmp_path / "a.pdf", content),
+        [region(label, (48, 38, 302, 66), 0), region("footer", (270, 348, 302, 366), 1)],
+    )
+    job, _ = make_job(pages, paragraphs_of(pages), "zh")
+    (footer,) = job["units"]
+    assert footer["align"] == align
+    assert footer["frames"][0]["width"] == pytest.approx(room, abs=2)
+
+
+def test_references_do_not_widen_the_columns_of_the_text(tmp_path):
+    text = "(The columns are as wide as the running text) Tj 0 -12 Td " * 2
+    wider = "(1. A. Author, A title that is longer than any line of the text) Tj 0 -12 Td " * 2
+    content = f"BT /F1 10 Tf 50 350 Td {text} 0 -20 Td {wider} ET"
+    (page,) = layout(
+        write_pdf(tmp_path / "a.pdf", content),
+        [region("text", (48, 38, 240, 66), 0), region("reference_content", (48, 82, 320, 110), 1)],
+    )
+    body, reference = page.blocks
+    assert (body.role, reference.role) == ("body", "reference")
+    assert reference.box.x1 > body.box.x1 + 20
+    assert columns_of(page) == [(body.box.x0, body.box.x1)]
+
+
+@pytest.mark.parametrize("lines", [5, 3])
+def test_full_lines_show_where_a_paragraph_ends(tmp_path, lines):
+    """An abstract in a box is narrower than the text above it. Few lines may be so by chance."""
+    wide = f"({'abcdefghij' * 6}k) Tj 0 -12 Td " * 3 + "(end.) Tj 0 -12 Td "
+    narrow = f"({'abcdefghij' * 5}k) Tj 0 -12 Td " * lines
+    content = f"BT /F1 10 Tf 50 350 Td {wide} 0 -20 Td {narrow} ET"
+    pages = layout(
+        write_pdf(tmp_path / "a.pdf", content),
+        [region("text", (48, 38, 390, 92), 0), region("text", (48, 107, 390, 200), 1)],
+    )
+    above, below = pages[0].blocks
+    assert len(below.lines) == lines and below.box.x1 < above.box.x1 - 40
+    job, _ = make_job(pages, paragraphs_of(pages), "zh")
+    (frame,) = job["units"][1]["frames"]
+    assert job["units"][1]["align"] == "justify"
+    edge = below.box.x1 if lines > 3 else above.box.x1
+    assert frame["x"] + frame["width"] == pytest.approx(edge, abs=0.1)

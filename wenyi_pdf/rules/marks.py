@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 
-from ..page.geometry import union
+from ..page.geometry import Box, union
 from ..page.glyphs import Page, Stroke
 from ..page.regions import Region
 from ..page.text import Word
+from .roles import FIGURES
 
 ACCENTS = "ˆ˜¯˙¨ˇ˘^~"
 
@@ -74,6 +76,45 @@ def find_fractions(words: list[Word], bars: Iterable[Stroke]) -> None:
         if fit and beside:
             for word in parts:
                 word.formula = True
+
+
+def find_bars(words: list[Word], page: Page, regions: Sequence[Region]) -> list[Word]:
+    """Read an upright stroke between two words, as in "2 | Results", as the sign it stands for.
+
+    It is about as high as a capital, stands on the baseline and keeps clear of both words, unlike
+    the bars of |x|. The lines of tables and the ticks of charts touch other strokes.
+    """
+    drawn = [r.box for r in regions if r.label in ("table", "display_formula", *FIGURES)]
+    found: list[Word] = []
+    at_ends: list[Word] = []
+    for stroke in page.strokes:
+        box = stroke.box
+        if stroke.horizontal or not stroke.alone or any(a.contains(box.cx, box.cy) for a in drawn):
+            continue
+        row = [word for word in words if abs(word.box.cy - box.cy) < 0.6 * word.size]
+        left = [w for w in row if w.box.cx < box.cx and box.x0 - w.box.x1 < 4 * w.size]
+        right = [w for w in row if w.box.cx > box.cx and w.box.x0 - box.x1 < 4 * w.size]
+        if not left and not right:
+            continue
+        # The number of a note may stand beside it, smaller than the text.
+        like = max([*left, *right], key=lambda word: (round(word.size, 1), not word.font.bold))
+        size = like.size
+        clear = Box(box.x0 - 0.3 * size, box.y0, box.x1 + 0.3 * size, box.y1)
+        if (
+            0.5 * size < box.height < 1.1 * size
+            and abs(like.y - box.y1) < 0.25 * size
+            and not any(word.box.overlap(clear) > 0 for word in row)
+            and not any(
+                other is not stroke and other.box.grow(0.2).overlap(clear.grow(0, 0.3 * size)) > 0
+                for other in page.strokes
+            )
+        ):
+            place = Box(box.cx - 0.1 * size, box.y0, box.cx + 0.1 * size, box.y1)
+            sign = replace(like.glyphs[0], text="|", box=place, x=place.x0, y=like.y, code=None)
+            (found if left and right else at_ends).append(Word([sign], bar=stroke))
+    # Where a line ends behind it, another one on the page has to look the same.
+    heights = {round(word.box.height, 1) for word in found}
+    return found + [word for word in at_ends if round(word.box.height, 1) in heights]
 
 
 def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None:

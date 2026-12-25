@@ -9,12 +9,15 @@ from ..page.geometry import Box
 def columns_of(page: PageLayout) -> list[tuple[float, float]]:
     """The left and right edges the running text keeps to; the widest text stands in for them."""
     found: list[tuple[float, float]] = []
-    for block in sorted(page.blocks, key=lambda b: -b.box.width):
-        if block.role not in ("body", "footnote") or len(block.lines) < 2:
-            continue
-        box = block.box
-        if not any(x0 - 6 < box.cx < x1 + 6 for x0, x1 in found):
-            found.append((box.x0, box.x1))
+    for roles in (("body", "footnote"), ("reference",)):  # A page of nothing but references.
+        for block in sorted(page.blocks, key=lambda b: -b.box.width):
+            if block.role not in roles or len(block.lines) < 2:
+                continue
+            box = block.box
+            if not any(x0 - 6 < box.cx < x1 + 6 for x0, x1 in found):
+                found.append((box.x0, box.x1))
+        if found:
+            break
     if not found:
         text = [block.box for block in page.blocks if block.role in ("body", "title", "caption")]
         if text:
@@ -109,6 +112,8 @@ def frame_of(
     strokes = [stroke.box for stroke in page.strokes]
     if block.room is not None:
         limit = block.room.x1
+    elif align == "justify" and len(block.lines) > 3:
+        limit = x1  # So many lines do not end at one place by chance.
     elif column is not None:
         limit = max(x1, column[1])
     else:

@@ -10,6 +10,8 @@ import pytest
 
 from wenyi_pdf.typeset import load
 from wenyi_pdf.typeset.fonts import FONTS, font_folder
+from wenyi_pdf.typeset.job import _harmonize
+from wenyi_pdf.typeset.tokens import join
 
 pytestmark = pytest.mark.skipif(
     not any(font_folder("zh").glob("*.[to]tf")), reason="the fonts for Chinese are not installed"
@@ -33,6 +35,7 @@ def unit(tokens: list[dict], frames: list[dict], pitch: float, **more) -> dict:
         "frames": frames,
         "size": 10,
         "pitch": pitch,
+        "wide": 0,
         "least": 5.5,
         "indent": 0,
         "align": "justify",
@@ -83,7 +86,7 @@ def test_a_paragraph_over_two_pages_is_printed_whole(fixed):
         for place in range(letters // 25 * 25, 0, -25):
             tokens.insert(place, FORMULA)
         frames = [frame(48, 2 * number), frame(25, 2 * number + 1)]
-        units.append(unit(tokens, frames, 12, fixed={"size": fixed, "pitch": 12}))
+        units.append(unit(tokens, frames, 12, fixed={"size": fixed, "pitch": 12, "within": False}))
     document = pdfium.PdfDocument(load("typst").render(job(units, 2 * len(units))))
     found = [page.get_textpage().get_text_range().count("字") for page in document]
     assert [a + b for a, b in zip(found[::2], found[1::2])] == list(counts)
@@ -135,3 +138,98 @@ def test_the_last_line_of_a_page_is_not_stretched_either(width, right):
     lines, _ = printed([*tokens, *[LETTER] * 19], [frame(11), frame(80, 1)])
     assert max(x for _, x in lines[60]) + 10 <= right + 1
     assert max(x for _, x in lines[60]) + 10 >= right - 12
+
+
+@pytest.mark.parametrize(("letters", "widest"), [(75, 12.6), (55, 15), (20, 15)])
+def test_a_shorter_translation_takes_the_place_with_wider_lines(letters, widest):
+    """The original had four lines of ten points at a pitch of twelve, and white below them."""
+    place = {**frame(90), "printed": 46}
+    tokens = [LETTER] * letters
+    text = unit(tokens, [place], 12, wide=1.5)
+    # Four lines have no room to move apart, three and one do.
+    (found,) = load("typst").measure(job([text]))
+    assert found["pitch"] == 12
+    assert found["widest"] == pytest.approx(widest if letters < 75 else 12, abs=0.3)
+
+
+@pytest.mark.parametrize(("small", "size"), [(1, 10), (2, 9)])
+def test_few_paragraphs_do_not_make_all_the_others_small(small, size):
+    """The second of twenty is no exception any more."""
+    units = [
+        {"id": str(number), "alike": [], "size": 10, "pitch": 12, "wide": 1.5}
+        for number in range(20)
+    ]
+    found = {
+        item["id"]: {"size": 9 if index < small else 10, "pitch": 12, "widest": 15, "done": True}
+        for index, item in enumerate(units)
+    }
+    settings = _harmonize(units, found)
+    assert settings[0].size == 9 and settings[-1].size == size
+
+
+def test_paragraphs_of_a_kind_have_the_pitch_most_of_them_can_take():
+    units = [
+        {"id": str(number), "alike": [], "size": 10, "pitch": 12, "wide": 1.5}
+        for number in range(5)
+    ]
+    widest = [12, 13.5, 14, 15, 15]
+    found = {
+        item["id"]: {"size": 10, "pitch": 12, "widest": most, "done": True}
+        for item, most in zip(units, widest)
+    }
+    assert [item.pitch for item in _harmonize(units, found)] == [12, 13.5, 14, 14, 14]
+    assert [item["fixed"]["within"] for item in units] == [False, True, True, True, True]
+
+
+def test_no_page_ends_with_an_opening_bracket():
+    tokens = [*[LETTER] * 19, {"text": "（"}, *[LETTER] * 19]
+    lines, _ = printed(tokens, [frame(11), frame(80, 1)])
+    assert "".join(letter for letter, _ in lines[60]) == "字" * 19
+
+
+def test_a_line_that_is_full_with_narrow_commas_stays_one_line():
+    """The first frame has room for one line, which its commas fill only if they shrink."""
+    comma = {"text": "字，"}
+    units = []
+    for letters in range(4, 17):
+        tokens = [*[comma] * ((21 - letters) // 2), *[LETTER] * (letters + 40)]
+        number = 2 * len(units)
+        units.append(unit(tokens, [frame(11, number), frame(80, number + 1)], 15))
+    document = pdfium.PdfDocument(load("typst").render(job(units, 2 * len(units))))
+    for number in range(0, len(document), 2):
+        text = document[number].get_textpage()
+        bottoms = [text.get_charbox(index)[1] for index in range(text.count_chars())]
+        assert max(bottoms) - min(bottoms) < 10
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "where"),
+    [
+        ("l", "字", ("l", 75)),  # A unit takes its exponent along,
+        ("l ", "字", ("l", 60)),  # but not over a space.
+        ("", "；", ("；", 75)),  # No line begins with what closes a clause.
+        ("", "，", ("，", 75)),
+        ("", "）。", ("）", 75)),
+        ("", "？", ("？", 75)),
+    ],
+)
+def test_no_line_ends_between_a_formula_and_what_belongs_to_it(before, after, where):
+    """The formula has no room behind nineteen letters, or its neighbour has none behind it."""
+    tokens = [
+        *([{"text": before}] if before else []),
+        {**FORMULA, "width": 8},
+        {"text": after},
+    ]
+    join(tokens)
+    lines, ((_, _, _, bottom),) = printed([*[LETTER] * 19, *tokens, LETTER], [frame(80)])
+    letter, height = where
+    assert [y for y, line in lines.items() if letter in [text for text, _ in line]] == [height]
+    assert bottom == pytest.approx(75 + 5, abs=1)
+
+
+def test_two_closing_signs_behind_a_formula_stand_close():
+    tokens = [{**FORMULA, "width": 10}, {"text": "）。"}, LETTER]
+    join(tokens)
+    lines, _ = printed(tokens, [frame(80)])
+    places = dict(lines[60])
+    assert places["字"] - 20 == pytest.approx(25, abs=0.5)  # Ten points and one and a half signs.

@@ -76,6 +76,34 @@ def test_a_link_follows_its_word(tmp_path):
     assert 88 < x0 < 95 and 18 < x1 - x0 < 22  # The fifth and sixth character of ten points.
 
 
+@pytest.mark.parametrize("translation", ["2.1 | 结果", "2.1｜结果", "2.1 结果"])
+def test_the_bar_of_a_heading_moves_with_it(tmp_path, translation):
+    """It is drawn, not printed, and the white beside it is wider than a space."""
+    content = (
+        "BT /F2 10 Tf 50 350 Td (Findings 2.1) Tj 80 0 Td (Results) Tj ET "
+        "q .5 w 120 350 m 120 358 l S Q"
+    )
+    source = write_pdf(tmp_path / "a.pdf", content)
+    read = list(read_pages(source))
+    layouts = correct([structure_page(read[0], [region("paragraph_title", (48, 38, 180, 56))])])
+    (paragraph,) = paragraphs_of(layouts)
+    assert to_marked(paragraph.unit.text) == "Findings 2.1 | Results"
+    target = from_marked(translation, paragraph.unit.text)
+    paragraph.unit = replace(paragraph.unit, target=target)
+
+    report = build(source, tmp_path / "b.pdf", read, layouts, [paragraph])
+
+    assert not report.stray_pixels
+    (page,) = read_pages(tmp_path / "b.pdf")
+    assert page.strokes == []
+    places = {glyph.text: glyph.box for glyph in page.glyphs}
+    if "|" in places:
+        white = 130 - 120 - 1  # The sign is taken to be two points wide.
+        assert places["|"].x0 - places["1"].x1 == pytest.approx(white, abs=1.5)
+        assert places["结"].x0 - places["|"].x1 == pytest.approx(white, abs=1.5)
+    assert ("|" in places) is (translation != "2.1 结果")
+
+
 def test_what_is_not_translated_stays(tmp_path):
     content = (
         "BT /F1 10 Tf 50 350 Td (Translate this.) Tj ET BT /F1 10 Tf 50 200 Td (Keep it.) Tj ET"

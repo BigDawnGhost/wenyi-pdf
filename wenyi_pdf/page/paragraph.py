@@ -37,3 +37,4 @@ class Paragraph:
         default_factory=dict
     )  # What holds for all of it: link, underline.
     objects: dict[str, list[Object]] = field(default_factory=dict)  # Formulas, in pieces.
+    apart: float = 0.0  # White beside an upright bar between words, in ems.

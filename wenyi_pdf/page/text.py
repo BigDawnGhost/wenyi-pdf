@@ -9,7 +9,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from .geometry import Box, union
-from .glyphs import UNREADABLE, Font, Glyph
+from .glyphs import UNREADABLE, Font, Glyph, Stroke
 
 ROOT = "√"
 # Some fonts draw the bar of a root with a row of short pieces, which files call a ligature. The
@@ -23,6 +23,7 @@ class Word:
     formula: bool = False
     underline: object | None = None  # The stroke drawn below it.
     link: int | None = None
+    bar: Stroke | None = None  # What it is, if it was drawn and not printed.
 
     def __post_init__(self) -> None:
         self.box = union(glyph.box for glyph in self.glyphs)

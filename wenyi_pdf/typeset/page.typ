@@ -54,10 +54,15 @@
   )
   let side = if unit.align == "justify" { left } else if unit.align == "left" { left } else if unit.align == "right" { right } else { center }
   block(width: width, align(side, par({
-    for item in tokens { token(item, size, calc.max(pitch - size, 0pt), unit) }
+    for item in tokens {
+      if item.at("joined", default: false) { sym.wj }
+      token(item, size, calc.max(pitch - size, 0pt), unit)
+    }
     if not last and unit.align == "justify" { linebreak(justify: true) }
   })))
 }
+
+#let opens(token) = token.at("text", default: "").contains(regex("[(\\[{（［｛《「『【“‘]$"))
 
 // Ends a line early if a long formula follows that has no room there: stretched to the edge,
 // its words would fall apart. The lines stay as many. Also tells whether the last line is short.
@@ -65,15 +70,19 @@
   if unit.align != "justify" { return (tokens: tokens, short: false) }
   // Counts lines, so every formula is as high as a letter here.
   let flat(item) = if "object" in item { item + (height: item.size, depth: 0.12 * item.size) } else { item }
-  let high(tokens) = measure(layout(unit, size, pitch, width, tokens.map(flat), first: first), width: width).height
+  let high(tokens, last: true) = measure(layout(unit, size, pitch, width, tokens.map(flat), first: first, last: last), width: width).height
   let more(tokens, than) = high(tokens) > high(than) + 0.5 * pitch
-  let short(tokens) = not more(tokens + ((room: loose * width),), tokens)
+  // A line that is full only if its spaces shrink is one more line without that.
+  let full(tokens) = high(tokens) > high(tokens, last: false) + 0.5 * pitch
+  let short(tokens) = not more(tokens + ((room: loose * width),), tokens) and not full(tokens)
   let kept = ()
   for (index, item) in tokens.enumerate() {
     if "object" in item {
-      // What cannot be parted from the formula: a bracket before it, a comma after it.
+      // What cannot be parted from the formula: a bracket or unit before it, a comma after it.
       let start = kept.len()
-      while start > 0 and kept.at(start - 1).at("text", default: "").contains(regex("[(\\[{（［｛《「『【“‘]$")) { start -= 1 }
+      while start > 0 and (
+        opens(kept.at(start - 1)) or (..kept, item).at(start).at("joined", default: false)
+      ) { start -= 1 }
       let stop = index + 1
       while stop < tokens.len() and "text" in tokens.at(stop) and tokens.at(stop).at("sticks", default: false) { stop += 1 }
       let (before, along) = (kept.slice(0, start), kept.slice(start))
@@ -99,8 +108,9 @@
     let middle = calc.quo(low + high, 2)
     if fits(middle, false) { low = middle } else { high = middle }
   }
-  // A comma may not begin the next frame: it takes the word or formula before it along.
-  while low > 1 and tokens.at(low).at("sticks", default: false) { low -= 1 }
+  // A comma may not begin the next frame: it takes the word or formula before it along. Nor may
+  // a bracket that opens be the last thing in this one.
+  while low > 1 and (tokens.at(low).at("sticks", default: false) or opens(tokens.at(low - 1))) { low -= 1 }
   low
 }
 
@@ -156,12 +166,26 @@
   (parts: parts, last: last, done: done)
 }
 
+// The unit without the white below the original.
+#let within(unit) = {
+  unit.frames = unit.frames.map(frame => frame + (height: calc.min(frame.height, frame.printed)))
+  unit
+}
+
+// The widest pitch at which a translation, if it is shorter, fills the place of the original.
+#let widen(unit, size, pitch) = {
+  let (own, wide) = (within(unit), unit.wide * size)
+  while wide > pitch and not share(own, size, wide).done { wide -= 0.03 * size }
+  calc.max(wide, pitch)
+}
+
 #let fit(unit) = {
   let (size, pitch) = (unit.size * 1pt, unit.pitch * 1pt)
   if "fixed" in unit {
     // A size found for its neighbours can break the lines so that a high formula has no room.
     let fixed = (size: unit.fixed.size * 1pt, pitch: unit.fixed.pitch * 1pt)
-    if share(unit, ..fixed.values()).done { return (..fixed, done: true) }
+    let own = if unit.fixed.within { within(unit) } else { unit }
+    if share(own, ..fixed.values()).done { return (..fixed, done: true, unit: own) }
   }
   // White space first, then tighter lines, and only then smaller letters.
   let tight = calc.min(pitch / size, data.tight)
@@ -170,13 +194,20 @@
     size = calc.max(size * 0.97, unit.least * 1pt)
     pitch = size * tight
   }
-  (size: size, pitch: pitch, done: share(unit, size, pitch).done)
+  (size: size, pitch: pitch, done: share(unit, size, pitch).done, unit: unit)
 }
 
 #if data.measure {
   context for unit in data.units {
     let result = fit(unit)
-    [#metadata((id: unit.id, size: result.size.pt(), pitch: result.pitch.pt(), done: result.done)) <fit>]
+    let widest = widen(unit, result.size, result.pitch)
+    [#metadata((
+      id: unit.id,
+      size: result.size.pt(),
+      pitch: result.pitch.pt(),
+      widest: widest.pt(),
+      done: result.done,
+    )) <fit>]
   }
 } else {
   for (number, page) in data.pages.enumerate() {
@@ -184,7 +215,7 @@
       for unit in data.units {
         if unit.frames.all(frame => frame.page != number) { continue }
         let result = fit(unit)
-        let (parts, last) = share(unit, result.size, result.pitch)
+        let (parts, last) = share(result.unit, result.size, result.pitch)
         for (index, frame) in unit.frames.enumerate() {
           if frame.page != number or parts.at(index).len() == 0 { continue }
           let (tokens, short) = loosen(unit, result.size, result.pitch, frame.width * 1pt, parts.at(index), index == 0)

@@ -13,6 +13,7 @@ TRACER = "wenyi-pdf:"
 _GAP = 0.2
 _CLOSING = "，。；：、！？）》」』】…,.;:!?)]"
 _STOPS = "，。；：、！？（）《》「」『』【】…"
+_BAR = re.compile(r"\s*[|｜]\s*")
 _ATOM = re.compile(
     r"[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef][，。、；：？！）》」』”’]*|[^\s\u2e80-\u9fff\uff00-\uffef]+\s*|\s+"
 )
@@ -102,10 +103,49 @@ def _tokens(paragraph: Paragraph) -> list[dict[str, Any]]:
         spaced = before and is_wide(text.rstrip(" ")[-1:])
         if spaced:
             text = text.rstrip(" ")
+        if paragraph.apart:
+            text = _BAR.sub(" | ", text)
         tokens.extend({**style, "text": atom} for atom in _ATOM.findall(text))
         if spaced and text[-1] not in _STOPS:
             tokens.append({"gap": _GAP})
+    if paragraph.apart:
+        tokens = _with_gaps(tokens, paragraph.apart)
+    join(tokens)
+    return tokens
+
+
+def join(tokens: list[dict[str, Any]]) -> None:
+    """Mark what may not begin a frame, and what may not even begin a line."""
     for token in tokens:
         if "gap" in token or token.get("text", "")[:1] in tuple(_CLOSING):
             token["sticks"] = True
-    return tokens
+    for left, right in zip(tokens, tokens[1:]):
+        if _are_joined(left, right):
+            right["joined"] = right["sticks"] = True
+
+
+def _are_joined(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Whether no line may end between a formula and its neighbour: "mL⁻¹" and "⁻¹；" are one."""
+    if "object" in left and "text" in right:
+        # Other closing signs never begin a line, and joined they would lose their narrow form.
+        first = right["text"][:1]
+        return first in ("；", "：") or not (first.isspace() or is_wide(first))
+    if "text" in left and "object" in right:
+        last = left["text"][-1:]
+        return not (last.isspace() or is_wide(last) or last in tuple("-–—/"))
+    return False
+
+
+def _with_gaps(tokens: list[dict[str, Any]], apart: float) -> list[dict[str, Any]]:
+    """Give a bar between words the white it had on both sides, in place of spaces."""
+    result: list[dict[str, Any]] = []
+    for token in tokens:
+        if token.get("text", "").strip() != "|":
+            result.append(token)
+            continue
+        while result and not result[-1].get("text", "x").strip():
+            result.pop()
+        if result and "text" in result[-1]:
+            result[-1] = {**result[-1], "text": result[-1]["text"].rstrip()}
+        result += [{"gap": apart}, {**token, "text": "|"}, {"gap": apart}]
+    return result

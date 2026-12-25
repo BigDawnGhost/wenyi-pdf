@@ -133,7 +133,10 @@ def _to_remove(page: Page, paragraphs: list[Paragraph]) -> tuple[list[Glyph], li
                     continue
                 for line in block.lines:
                     for word in line.words:
-                        glyphs.update((id(glyph), glyph) for glyph in word.glyphs)
+                        if word.bar is None:
+                            glyphs.update((id(glyph), glyph) for glyph in word.glyphs)
+                        else:
+                            strokes[id(word.bar)] = word.bar
                         if word.underline is not None:
                             strokes[id(word.underline)] = word.underline
                     for formula, words in groupby(line.words, key=lambda word: word.formula):

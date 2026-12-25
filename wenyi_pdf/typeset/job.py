@@ -15,6 +15,11 @@ from .frames import alignment_of, columns_of, frame_of
 from .tokens import groups_of
 
 SMALLEST = 5.5
+# Ideographs fill their squares and need more white between the lines than letters do. Lines come
+# as close as TIGHT, if they must, and go as far apart as WIDE, if there is room.
+IDEOGRAPHIC = ("zh", "ja", "ko")
+TIGHT, WIDE = 1.28, 1.5
+RUNNING = ("body", "caption", "footnote", "note", "unknown")
 
 
 @dataclass
@@ -71,7 +76,7 @@ def make_job(
         "language": language,
         "lang": language.split("-")[0],
         "region": {"zh": "cn", "zh-Hant": "tw"}.get(language),
-        "tight": 1.28 if language[:2] in ("zh", "ja", "ko") else 1.12,
+        "tight": TIGHT if language[:2] in IDEOGRAPHIC else 1.12,
         "pages": [{"width": page.width, "height": page.height} for page in pages],
         "units": units,
     }
@@ -86,12 +91,19 @@ def _harmonize(units: list[dict[str, Any]], found: dict[str, Any]) -> list[Setti
     settings = []
     for group in groups.values():
         ratios = [found[unit["id"]]["size"] / unit["size"] for unit in group]
-        common = min((ratio for ratio in ratios if ratio >= 0.88), default=1.0)
+        # One paragraph in twenty may be smaller, rather than make all the others small.
+        near = sorted(ratio for ratio in ratios if ratio >= 0.88)
+        common = near[len(near) // 20] if near else 1.0
+        widest = sorted(found[unit["id"]]["widest"] for unit in group)
         for unit, ratio in zip(group, ratios):
             item = found[unit["id"]]
             size = unit["size"] * min(ratio, common)
             pitch = item["pitch"] if ratio <= common else min(unit["pitch"], item["pitch"])
-            unit["fixed"] = {"size": size, "pitch": pitch}
+            # A shorter translation takes the place of the original with wider lines, as far as
+            # most of its kind can.
+            wide = min(item["widest"], widest[len(widest) // 2], unit["wide"] * size)
+            within, pitch = wide > pitch, max(wide, pitch)
+            unit["fixed"] = {"size": size, "pitch": pitch, "within": within}
             settings.append(Setting(unit["id"], unit["size"], size, pitch, item["done"]))
     return settings
 
@@ -122,6 +134,7 @@ def _unit(
         "frames": frames,
         "size": look.size,
         "pitch": max(pitch, look.size),
+        "wide": WIDE if first.role in RUNNING and language[:2] in IDEOGRAPHIC else 0,
         "least": min(look.size, max(SMALLEST, 0.55 * look.size)),
         "indent": indent,
         "align": align,

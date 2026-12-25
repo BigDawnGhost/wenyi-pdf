@@ -13,7 +13,7 @@ from .contents import entries_of
 from .data import is_data
 from .formulas import mark_formulas
 from .lists import name_bullets, without_marker
-from .marks import mark_words
+from .marks import find_bars, mark_words
 from .paragraphs import split_paragraphs
 from .roles import FIGURES, ROLES
 from .tables import cells_of
@@ -23,6 +23,7 @@ from .terms import split_term
 def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
     words = words_of(page.glyphs)
     mark_words(words, page, regions)
+    words += find_bars(words, page, regions)
     tables = [region for region in regions if region.label == "table"]
     figures = [region for region in regions if region.label in FIGURES]
     texts = [

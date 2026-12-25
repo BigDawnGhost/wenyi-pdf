@@ -207,6 +207,8 @@ def _joins(word: Word, left: Word | None, right: Word | None, line: Line) -> boo
     after = right is not None and right.formula and right.box.x0 - word.box.x1 < 0.8 * line.size
     if not before and not after:
         return False
+    if word.bar is not None:
+        return False  # It keeps clear of both sides: no "|x|".
     touches = (before and word.box.x0 - left.box.x1 < 0.12 * line.size) or (
         after and right.box.x0 - word.box.x1 < 0.12 * line.size
     )
