@@ -1,0 +1,39 @@
+[project]
+name = "wenyi-pdf"
+version = "0.0.1"
+description = "Independent PDF layout engine prototype for Wenyi."
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "wenyi-core>=1.11",
+    "pdfminer.six>=20260107",
+    "pikepdf>=10.19",
+    "pypdfium2>=5.16",
+    "onnxruntime>=1.23",
+    "numpy>=2",
+    "pillow>=11",
+    "typst>=0.15",
+]
+
+[project.scripts]
+wenyi-pdf = "wenyi_pdf.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
