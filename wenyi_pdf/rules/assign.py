@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 
 from ..page.blocks import Block
 from ..page.geometry import Box, union
@@ -16,13 +17,17 @@ def share(inner: Box, outer: Box) -> float:
 
 
 def assign(
-    words: list[Word], texts: list[Region], tables: list[Region], figures: list[Region]
+    words: list[Word],
+    texts: list[Region],
+    tables: list[Region],
+    figures: list[Region],
+    icons: Sequence[Region] = (),
 ) -> tuple[dict[int, list[Word]], list[Word]]:
     members: dict[int, list[Word]] = defaultdict(list)
     loose: list[Word] = []
     for word in words:
         best = None
-        for group, least in ((tables, 0.5), (texts, 0.5), (figures, 0.6)):
+        for group, least in ((icons, 0.6), (tables, 0.5), (texts, 0.5), (figures, 0.6)):
             hits = [region for region in group if share(word.box, region.box) >= least]
             if hits:
                 best = min(hits, key=lambda region: region.box.area)

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pikepdf
 import pytest
+import wenyi_core as wy
 from pages import region, write_pdf
 
 from wenyi_pdf.output.build import build
@@ -222,3 +223,19 @@ def test_an_underscore_belongs_to_the_letters_beside_it(tmp_path):
     content = "BT /F3 10 Tf 50 350 Td (n) Tj 8 0 Td (pml) Tj ET 55 349 3 .4 re f"
     (page,) = read_pages(write_pdf(tmp_path / "a.pdf", content))
     assert bars_of(page, page.glyphs, 10) == page.strokes
+
+
+def test_a_line_under_words_goes_with_all_its_pieces(tmp_path):
+    """It is a little longer than the words, and drawn in three pieces."""
+    content = "BT /F1 10 Tf 50 350 Td (A long line of words with a line below it) Tj ET 0.5 w "
+    content += "".join(f"{a} 348.5 m {b} 348.5 l S " for a, b in ((50, 80), (80, 84), (84, 228)))
+    source = write_pdf(tmp_path / "a.pdf", content)
+    read = list(read_pages(source))
+    layouts = correct([structure_page(read[0], [region("text", (45, 38, 240, 56))])])
+    (paragraph,) = paragraphs_of(layouts)
+    assert paragraph.whole == {"underline": True} and read[0].strokes[-1].box.x1 == 228
+    paragraph.unit = replace(paragraph.unit, target=wy.RichText("一句话"))
+    report = build(source, tmp_path / "b.pdf", read, layouts, [paragraph])
+    assert not report.stray_pixels
+    after = next(read_pages(tmp_path / "b.pdf"))
+    assert max(stroke.box.x1 for stroke in after.strokes) < 90

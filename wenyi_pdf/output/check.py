@@ -36,6 +36,7 @@ def compare(
         for chain in paragraph.places:
             for block in chain:
                 old[block.page] += [line.box.grow(2, 0.3 * line.size) for line in block.lines]
+                old[block.page] += [line.box.grow(1) for w in block.words for line in w.underline]
     ink: dict[tuple[int, int], tuple[float, float]] = {}
     for layout in layouts:
         a, b = (

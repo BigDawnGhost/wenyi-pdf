@@ -254,8 +254,7 @@ def _to_remove(page: Page, paragraphs: list[Paragraph]) -> tuple[list[Glyph], li
                             glyphs.update((id(glyph), glyph) for glyph in word.glyphs)
                         else:
                             strokes[id(word.bar)] = word.bar
-                        if word.underline is not None:
-                            strokes[id(word.underline)] = word.underline
+                        strokes.update((id(stroke), stroke) for stroke in word.underline)
                     for formula, words in groupby(line.words, key=lambda word: word.formula):
                         if formula:  # The bar of a root or fraction goes with it.
                             run = [glyph for word in words for glyph in word.glyphs]

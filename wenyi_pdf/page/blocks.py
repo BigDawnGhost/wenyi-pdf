@@ -64,6 +64,10 @@ class Block:
                 fonts[word.font] += count
                 colors[word.color] += count
             sizes[round(word.size, 2)] += count
+        # An address or a name from a program is in a face of its own, and may be the longest part.
+        words = Counter({font: count for font, count in fonts.items() if not font.mono})
+        if words.total() > 0.1 * fonts.total():
+            fonts = words
         font = fonts.most_common(1)[0][0] if fonts else self.words[0].font
         color = colors.most_common(1)[0][0] if colors else self.words[0].color
         return Look(font, sizes.most_common(1)[0][0], color)

@@ -17,7 +17,7 @@ ROOT = "√"
 class Word:
     glyphs: list[Glyph]
     formula: bool = False
-    underline: object | None = None  # The stroke drawn below it.
+    underline: tuple[Stroke, ...] = ()  # The strokes drawn below it, often one.
     link: int | None = None
     bar: Stroke | None = None  # What it is, if it was drawn and not printed.
 

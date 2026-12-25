@@ -144,16 +144,21 @@ def _unit(
     families = FONTS.get(language, FONTS["zh"])
     upright = families["serif" if look.font.serif else "sans"]
     slanted = [upright[0], families["italic"], *upright[1:]]
+    # Beside a picture there is room for as many lines as there were.
+    wider = not any(
+        b.page == a.page and not b.shown and 0 < b.lines[0].y - a.lines[-1].y < 2 * pitch
+        for a, b in zip(chain, chain[1:])
+    )
     return {
         "groups": groups_of(paragraph, chain),
         "frames": frames,
         "size": look.size,
         "pitch": max(pitch, look.size),
-        "wide": WIDE if first.role in RUNNING and language[:2] in IDEOGRAPHIC else 0,
+        "wide": WIDE if wider and first.role in RUNNING and language[:2] in IDEOGRAPHIC else 0,
         "least": min(look.size, max(SMALLEST, 0.55 * look.size)),
         "indent": indent,
         "align": align,
-        "font": slanted if look.font.italic else upright,
+        "font": slanted if look.font.italic and not look.font.bold else upright,
         "italic-font": slanted,
         "upright-font": upright,
         "even": len({block.page for block in chain}) > 1,

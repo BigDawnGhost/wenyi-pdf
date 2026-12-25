@@ -26,9 +26,12 @@
   let body = item.text
   let look = (:)
   if "bold" in item { look.weight = if item.bold { "bold" } else { "regular" } }
-  if "italic" in item {
-    look.style = if item.italic { "italic" } else { "normal" }
-    look.font = if item.italic { unit.italic-font } else { unit.upright-font }
+  if "italic" in item { look.style = if item.italic { "italic" } else { "normal" } }
+  if "bold" in item or "italic" in item {
+    let bold = item.at("bold", default: unit.weight == "bold")
+    let italic = item.at("italic", default: unit.style == "italic")
+    // The face that stands in for an italic has no bold: then the weight is the one to keep.
+    look.font = if italic and not bold { unit.italic-font } else { unit.upright-font }
   }
   if "color" in item { look.fill = rgb(item.color) }
   if "raised" in item {
@@ -49,6 +52,8 @@
     leading: pitch - size,
     spacing: pitch - size,
     justify: unit.align == "justify",
+    // Where a line has few gaps, as before a long address, its letters move apart a little, too.
+    justification-limits: (tracking: (min: 0em, max: 0.03em)),
     first-line-indent: (amount: calc.max(indent, 0pt), all: true),
     hanging-indent: calc.max(-unit.indent * 1pt, 0pt),
   )
@@ -100,7 +105,7 @@
 #let fill(unit, size, pitch, frame, tokens, first) = {
   let fits(count, last) = {
     let body = layout(unit, size, pitch, frame.width * 1pt, tokens.slice(0, count), last: last, first: first)
-    measure(body, width: frame.width * 1pt).height <= frame.height * 1pt + 0.2pt
+    measure(body, width: frame.width * 1pt).height <= (frame.height + frame.at("over", default: 0)) * 1pt + 0.2pt
   }
   if fits(tokens.len(), true) { return tokens.len() }
   let (low, high) = (0, tokens.len())
@@ -242,8 +247,11 @@
         for (index, frame) in unit.frames.enumerate() {
           if frame.page != number or parts.at(index).len() == 0 { continue }
           let pitch = if "pitch" in frame { frame.pitch * 1pt } else { result.pitch }
-          place(top + left, dx: frame.x * 1pt, dy: frame.baseline * 1pt - 0.88 * result.size,
-            set-frame(unit, index, result.size, pitch, parts.at(index), last.at(index)))
+          let body = set-frame(unit, index, result.size, pitch, parts.at(index), last.at(index))
+          // What a high formula needs more than the frame has, it takes above the first line.
+          let more = measure(body, width: frame.width * 1pt).height - frame.height * 1pt
+          let up = calc.clamp(more.pt(), 0, frame.at("over", default: 0)) * 1pt
+          place(top + left, dx: frame.x * 1pt, dy: frame.baseline * 1pt - 0.88 * result.size - up, body)
         }
       }
     })

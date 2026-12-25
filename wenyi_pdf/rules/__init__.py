@@ -8,6 +8,8 @@ For one page, ``page.structure_page`` applies them in this order:
 ``assign``      which region a word belongs to, and what lies outside every region
 ``contents``    entries of a table of contents, without their dots and page numbers
 ``terms``       a term and its definition, side by side
+``wraps``       small pictures with letters on them, around which the text runs
+``legends``     the entries of a legend, each behind its drawing
 ``paragraphs``  where a paragraph ends
 ``lists``       the bullet or number in front
 ``formulas``    where a formula in running text begins and ends

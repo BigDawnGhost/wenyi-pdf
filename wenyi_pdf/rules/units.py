@@ -98,7 +98,7 @@ def _rich(
     if len({block.page for block in chain}) == 1 and words and words[0].link is not None:
         if all(word.link == words[0].link for word in words):
             whole["link"] = f"{chain[0].page + 1}/{words[0].link}"
-    if words and all(word.underline is not None for word in words):
+    if words and all(word.underline for word in words):
         whole["underline"] = True
     objects: dict[str, list[Object]] = {}
     pieces: list[tuple[str, dict[str, Any], Any]] = []  # Text, style, object.
@@ -214,7 +214,7 @@ def _style(word: Word, base: Look, page: int) -> dict[str, Any]:
         style["italic"] = word.font.italic
     if word.color != base.color:
         style["color"] = word.color
-    if word.underline is not None:
+    if word.underline:
         style["underline"] = True
     if word.link is not None:
         style["link"] = f"{page + 1}/{word.link}"  # The annotation's place in the document.

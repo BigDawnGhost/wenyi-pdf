@@ -63,7 +63,7 @@ def cells_of(box: Box, words: list[Word], strokes: list[Stroke]) -> list[Cell]:
     # Dots lead from the end of a cell to its figure: the baseline ends a row.
     led = {round(g.y) for word in every for g in word.glyphs if id(g) not in kept}
     # A line under a figure marks a sum, or the word itself; it does not part two rows.
-    under = {id(word.underline) for word in words}
+    under = {id(stroke) for word in words for stroke in word.underline}
     under |= {id(stroke) for stroke in strokes if _marks_sum(stroke, words)}
     inside = [
         stroke
@@ -111,9 +111,10 @@ def _marks_sum(stroke: Stroke, words: list[Word]) -> bool:
 
 
 def _segments(words: list[Word], upright: list[Box]) -> list[Segment]:
-    def cut(edges: list[float]) -> list[Segment]:
-        found: list[Segment] = []
+    def cut(edges: list[float]) -> list[list[Segment]]:
+        rows: list[list[Segment]] = []
         for line in lines_of(words):
+            found: list[Segment] = []
             part = [line.words[0]]
             for left, right in zip(line.words, line.words[1:]):
                 gap = right.box.x0 - left.box.x1
@@ -137,12 +138,56 @@ def _segments(words: list[Word], upright: list[Box]) -> list[Segment]:
                     part = []
                 part.append(right)
             found.append(Segment(part, part[0].y))
-        return found
+            rows.append(found)
+        return rows
 
-    first = cut([])
-    starts = Counter(round(segment.x0) for segment in first)
+    starts = Counter(round(segment.x0) for row in cut([]) for segment in row)
     edges = [x for x in starts if starts[x] + starts[x - 1] + starts[x + 1] >= 3]
-    return cut(edges)
+    rows = cut(edges)
+    while _join_stretched(rows):
+        pass  # A line that is whole again may tell of the next one.
+    return [segment for row in rows for segment in row]
+
+
+def _join_stretched(rows: list[list[Segment]]) -> bool:
+    """Put together a line that fell apart only because its words were spread to fill it.
+
+    The white within its parts is wide, too, and a line right above or below it runs from the
+    same edge to the same edge in one piece.
+    """
+    for number, row in enumerate(rows):
+        near = [segment for other in rows[max(0, number - 1) : number + 2] for segment in other]
+        for start in range(len(row) - 1):
+            for stop in range(len(row), start + 1, -1):
+                part = row[start:stop]
+                if any(_spans(other, part) for other in near) and _is_stretched(part):
+                    words = [word for segment in part for word in segment.words]
+                    row[start:stop] = [Segment(words, part[0].y)]
+                    return True
+    return False
+
+
+def _spans(line: Segment, part: list[Segment]) -> bool:
+    size = part[0].size
+    return (
+        0.5 * size < abs(line.y - part[0].y) < 1.7 * size
+        and abs(line.size - size) < 0.1 * size
+        and abs(line.x0 - part[0].x0) < 0.35 * size
+        and abs(line.x1 - part[-1].x1) < 0.35 * size
+        and len(line.words) > 2
+    )
+
+
+def _is_stretched(part: list[Segment]) -> bool:
+    if any(_is_figure(segment) for segment in part):
+        return False
+    size = part[0].size
+    white = [b.box.x0 - a.box.x1 for s in part for a, b in zip(s.words, s.words[1:])]
+    between = [right.x0 - left.x1 for left, right in zip(part, part[1:])]
+    if not white:
+        return False
+    usual = statistics.median(white)
+    return usual > 0.4 * size and max(between) < 3 * usual
 
 
 def _columns(segments: list[Segment], upright: list[Box], box: Box) -> list[tuple[float, float]]:
@@ -258,6 +303,13 @@ def _is_grid(baselines: list[list[Segment]]) -> bool:
     """Rows of numbers need no strokes between them."""
     figures = [{s.column for s in line if _is_figure(s)} for line in baselines]
     if any(a & b for a, b in zip(figures, figures[1:])):
+        return True
+    # Nor do wrapped texts, if each begins beside a figure in a column of nothing but figures.
+    texts = {s.column for line in baselines for s in line if not _is_figure(s)}
+    alone = Counter(column for here in figures for column in here - texts)
+    begun = [here for line, here in zip(baselines, figures) if any(s.column == 0 for s in line)]
+    beside = Counter(column for here in begun for column in here - texts)
+    if any(count > 1 and count == alone[column] for column, count in beside.items()):
         return True
     if len(baselines) < 3:
         return False

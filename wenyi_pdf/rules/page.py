@@ -18,12 +18,14 @@ from .assign import assign, gather, insert, share
 from .contents import entries_of
 from .data import is_data
 from .formulas import mark_formulas
+from .legends import cut_at_drawings
 from .lists import name_bullets, without_marker
 from .marks import find_bars, find_small_signs, mark_words
 from .paragraphs import split_paragraphs
 from .roles import FIGURES, ROLES
 from .tables import cells_of
 from .terms import split_term
+from .wraps import find_icons
 
 
 def structure_page(
@@ -45,7 +47,8 @@ def structure_page(
         for region in regions
         if region.label in ROLES and not any(share(region.box, table.box) > 0.7 for table in tables)
     ]
-    members, loose = assign(words, texts, tables, figures)
+    icons = attempt(find_icons, words, texts, page.drawings, default=[])
+    members, loose = assign(words, texts, tables, figures, icons)
     ordered: list[tuple[float, Block]] = []
     lines_in = {id(region): lines_of(members[id(region)]) for region in texts}
     attempt(name_bullets, [line for lines in lines_in.values() for line in lines])
@@ -68,7 +71,12 @@ def structure_page(
         parts = [lines] if lines else []
         if role not in ("formula", "code", "figure_text"):
             prose = role not in ("title", "header", "footer")
-            parts = attempt(split_paragraphs, lines, prose, default=parts)
+            groups = attempt(cut_at_drawings, lines, page, default=parts) if prose else parts
+            parts = [
+                part
+                for group in groups
+                for part in attempt(split_paragraphs, group, prose, default=[group])
+            ]
         for index, part in enumerate(parts):
             block = _block(role, part, page.index, region.label, attempt)
             if role == "body" and attempt(is_data, block.text, default=False):
@@ -88,7 +96,7 @@ def structure_page(
                 block.room = cell.room
                 block.table, block.row, block.column = number, cell.row, cell.column
                 ordered.append((region.order + index / 1000 + part / 100000, block))
-    for region in figures:
+    for region in [*figures, *icons]:
         for index, lines in enumerate(attempt(gather, members[id(region)], default=[])):
             block = _block("figure_text", lines, page.index, region.label, attempt)
             ordered.append((region.order + index / 1000, block))

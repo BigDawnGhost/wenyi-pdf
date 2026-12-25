@@ -11,15 +11,19 @@ from .flow import join_paragraphs
 from .headings import find_headings
 from .margins import find_running_heads
 from .notes import find_footnotes
+from .panels import find_panels
+from .wraps import part_beside_pictures
 
 # Applied in this order; each may rely on the ones before it. A new rule is one more line.
 DOCUMENT_RULES: dict[str, Callable[[list[PageLayout]], None]] = {
     "running-heads": find_running_heads,
     "captions": find_captions,
+    "panels": find_panels,
     "authors": find_authors,
     "headings": find_headings,
     "footnotes": find_footnotes,
     "flow": join_paragraphs,
+    "wraps": part_beside_pictures,
 }
 
 

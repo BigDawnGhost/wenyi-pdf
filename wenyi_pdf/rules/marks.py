@@ -129,9 +129,29 @@ def _bars(page: Page) -> list[Stroke]:
     return [stroke for stroke in page.strokes if stroke.horizontal and stroke.alone]
 
 
+def _underlines(page: Page) -> list[tuple[Stroke, ...]]:
+    """The level lines, each with the pieces it is drawn in, which may end within a word."""
+    found: dict[int, list[list[Stroke]]] = defaultdict(list)  # By their height, in points.
+    for stroke in sorted(_bars(page), key=lambda stroke: stroke.box.x0):
+        height = round(stroke.box.cy)
+        for line in (line for level in (0, -1, 1) for line in found[height + level]):
+            last = line[-1].box
+            if abs(last.cy - stroke.box.cy) < 0.3 and abs(last.x1 - stroke.box.x0) < 0.5:
+                line.append(stroke)
+                break
+        else:
+            found[height].append([stroke])
+    return [
+        tuple(line)
+        for lines in found.values()
+        for line in lines
+        if line[-1].box.x1 - line[0].box.x0 > 4
+    ]
+
+
 def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None:
     formulas = [region.box for region in regions if region.label == "inline_formula"]
-    bars = _bars(page)
+    lines = _underlines(page)
     for before, word in zip([None, *words], words):
         x, y = word.box.cx, word.box.cy
         word.formula = (
@@ -147,25 +167,27 @@ def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None
         for link in page.links:
             if link.box.contains(x, y):
                 word.link = link.annotation
-        for stroke in bars:
+        for pieces in lines:
             if (
-                stroke.is_long
-                and -0.02 * word.size < stroke.box.cy - word.y < 0.25 * word.size
-                and stroke.box.x0 - 1.5 < x < stroke.box.x1 + 1.5
+                -0.02 * word.size < pieces[0].box.cy - word.y < 0.25 * word.size
+                and pieces[0].box.x0 - 1.5 < x < pieces[-1].box.x1 + 1.5
             ):
-                word.underline = stroke
+                word.underline = pieces
     # A stroke much longer than the words above it separates, and so does one below words that
     # stand far apart, such as the numbers of columns; neither underlines.
     covered: dict[int, list[Word]] = defaultdict(list)
     for word in words:
-        if word.underline is not None:
+        if word.underline:
             covered[id(word.underline)].append(word)
     for group in covered.values():
-        stroke = group[0].underline
+        pieces = group[0].underline
+        width = pieces[-1].box.x1 - pieces[0].box.x0
         printed = sum(word.box.width + 0.3 * word.size for word in group)
+        group.sort(key=lambda word: word.box.x0)
         if (
-            stroke.box.width > 1.15 * union(word.box for word in group).width + 2
-            or stroke.box.width > 1.6 * printed
+            width > 1.15 * union(word.box for word in group).width + 2
+            or width > 1.6 * printed
+            or any(b.box.x0 - a.box.x1 > 2 * a.size for a, b in zip(group, group[1:]))
         ):
             for word in group:
-                word.underline = None
+                word.underline = ()

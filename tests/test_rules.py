@@ -10,6 +10,7 @@ import wenyi_core as wy
 from pages import region, write_pdf
 
 from wenyi_pdf.output.outline import translate_outline
+from wenyi_pdf.page.blocks import Block
 from wenyi_pdf.page.geometry import Box
 from wenyi_pdf.page.glyphs import UNREADABLE, Font, Glyph, Page, Stroke
 from wenyi_pdf.page.text import Line, Word, lines_of, words_of
@@ -67,6 +68,35 @@ class Named:
 def test_what_a_font_name_says(name, math, bold, italic):
     font = describe(Named(name))
     assert (font.math, font.bold, font.italic) == (math, bold, italic)
+
+
+@pytest.mark.parametrize(
+    ("name", "serif", "mono"),
+    [
+        ("XCharter-Bold", True, False),
+        ("CMBX12", True, False),
+        ("SFTI1000", True, False),
+        ("NewCenturySchlbk-Roman", True, False),
+        ("CenturyGothic", False, False),
+        ("CMSS10", False, False),
+        ("Calibri", False, False),
+        ("t1xtt", False, True),
+        ("CMTT10", False, True),
+        ("NimbusMonL-Regu", False, True),
+    ],
+)
+def test_which_fonts_have_serifs_or_one_width(name, serif, mono):
+    font = describe(Named(name))
+    assert (font.serif, font.mono) == (serif, mono)
+
+
+def test_a_long_address_does_not_tell_the_look_of_its_paragraph():
+    typed = replace(TEXT, name="t1xtt", serif=False, mono=True)
+    address = word("https://example.org/a/very/long/one", 40, font=typed)
+    see = [word("Source", 0), word("is", 32)]
+    assert Block("body", [Line([*see, address])], 0).look.font == TEXT
+    assert Block("body", [Line([address])], 0).look.font == typed
+    assert Block("body", [Line([word("$", 0), address])], 0).look.font == typed
 
 
 def test_wrong_names_of_signs_are_put_right_only_in_the_fonts_known_for_them():

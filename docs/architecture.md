@@ -70,7 +70,7 @@ document ← 以上全部   cli ← document
 | 字段 | 内容 |
 | --- | --- |
 | `pages[]` | `width`、`height`，单位磅 |
-| `units[].frames[]` | 可用的框：`page`、`x`、首行基线 `baseline`、`width`、`height`，原文占用的高度 `printed`，放宽行距时可用到的高度 `own`，到下方第一样东西为止的高度 `reach`；`arrange.py` 会改 `baseline`、加上 `pitch` |
+| `units[].frames[]` | 可用的框：`page`、`x`、首行基线 `baseline`、`width`、`height`，原文占用的高度 `printed`，放宽行距时可用到的高度 `own`，到下方第一样东西为止的高度 `reach`，首行公式可以高出文字的高度 `over`；`arrange.py` 会改 `baseline`、加上 `pitch` |
 | `units[].groups[]` | 展示公式隔开的各部分：`tokens`，以及用从第 `start` 个起的 `count` 个框 |
 | `tokens[]` | 文字（可带粗斜体、颜色、上下标、`tracer`）、公式占位（`object`、宽、高、基线以下深度）或空隙 `gap` |
 | 其他 | `size`、`pitch`、`least`（最小字号）、`align`、`indent`、字体名和颜色 |

@@ -73,9 +73,9 @@ def test_items_without_white_between_them_share_their_place(tmp_path):
 def test_items_with_white_between_them_stay(tmp_path):
     bullets = BULLETS[0] + BULLETS[1].replace("326", "320")
     _, after = items(tmp_path, bullets, gap=18)
-    # The first keeps to the height it had, although wider lines would fit into the white.
+    # The first takes half of the white at most, although wider lines would fit into all of it.
     first, second, last = baselines(after)
-    assert last == 80 and second - first < 14
+    assert last == 80 and 12.5 < second - first < 14.9
 
 
 @pytest.mark.parametrize(

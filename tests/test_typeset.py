@@ -7,6 +7,8 @@ import io
 import pikepdf
 import pypdfium2 as pdfium
 import pytest
+from pdfminer.pdfpage import PDFPage
+from pdfminer.pdftypes import resolve1
 
 from wenyi_pdf.typeset import load
 from wenyi_pdf.typeset.fonts import FONTS, font_folder
@@ -187,6 +189,14 @@ def test_no_page_ends_with_an_opening_bracket():
     assert "".join(letter for letter, _ in lines[60]) == "字" * 19
 
 
+def test_words_before_a_long_address_do_not_fall_apart():
+    address = {"text": "https://www.example.org/leader?board="}
+    tokens = [{"text": letter} for letter in "来源："] + [address, {"text": "code&section "}]
+    lines, _ = printed([*tokens, *[LETTER] * 5], [frame(40)])
+    first, second = (place for letter, place in lines[60] if letter in "来源")
+    assert 10 < second - first < 11.5 and max(place for _, place in lines[60]) > 190
+
+
 def test_a_line_that_is_full_with_narrow_commas_stays_one_line():
     """The first frame has room for one line, which its commas fill only if they shrink."""
     comma = {"text": "字，"}
@@ -233,3 +243,39 @@ def test_two_closing_signs_behind_a_formula_stand_close():
     lines, _ = printed(tokens, [frame(80)])
     places = dict(lines[60])
     assert places["字"] - 20 == pytest.approx(25, abs=0.5)  # Ten points and one and a half signs.
+
+
+@pytest.mark.parametrize(("over", "done", "top"), [(0, False, None), (6, True, 6)])
+def test_a_high_formula_reaches_above_the_first_line_as_in_the_original(over, done, top):
+    """The last line of a page has no white below it, and none is counted above it."""
+    high = {**FORMULA, "height": 18, "depth": 5}
+    place = {**frame(10), "over": over}
+    data = job([unit([LETTER, high, LETTER], [place], 12)])
+    (found,) = load("typst").measure(data)
+    assert (found["done"] and found["size"] > 9.9) == done
+    if done:
+        lines, links = printed([LETTER, high, LETTER], [place])
+        (baseline,) = lines
+        assert 60 - top <= baseline <= 60
+
+
+@pytest.mark.parametrize(
+    ("whole", "token", "stands_in"),
+    [
+        ({"style": "italic"}, {}, True),
+        ({"style": "italic"}, {"bold": True}, False),
+        ({"weight": "bold"}, {"italic": True}, False),
+        ({}, {"italic": True}, True),
+        ({}, {"italic": True, "bold": True}, False),
+    ],
+)
+def test_bold_letters_keep_their_weight_where_no_italic_has_it(whole, token, stands_in):
+    families = FONTS["zh"]
+    upright = families["serif"]
+    slanted = [upright[0], families["italic"], *upright[1:]]
+    fonts = {"italic-font": slanted, "font": slanted if "style" in whole else upright}
+    item = unit([{**LETTER, **token}], [frame(20)], 15, **fonts, **whole)
+    data = load("typst").render(job([item]))
+    page = next(PDFPage.get_pages(io.BytesIO(data)))
+    names = [str(resolve1(font)["BaseFont"].name) for font in page.resources["Font"].values()]
+    assert [("WenKai" in name, "Bold" in name) for name in names] == [(stands_in, not stands_in)]

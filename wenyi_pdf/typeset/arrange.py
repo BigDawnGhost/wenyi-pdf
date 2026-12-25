@@ -183,7 +183,7 @@ def _can_move(part: _Part, page: PageLayout) -> bool:
     block, size = part.block, part.block.look.size
     box = block.box
     around = Box(box.x0 - 2.5 * size, box.y0, box.x1, box.y1)
-    own = {id(line) for word in block.words for line in (word.underline, word.bar)}
+    own = {id(line) for word in block.words for line in (*word.underline, word.bar)}
     formulas = [word.box.grow(0.5 * size) for word in block.words if word.formula]
     for line in [*page.strokes, *page.short_strokes]:
         if line.horizontal and _touch(around, line.box) and id(line) not in own:

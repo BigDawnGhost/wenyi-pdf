@@ -19,6 +19,9 @@ def join_paragraphs(pages: list[PageLayout]) -> None:
         for block in page.blocks:
             if block.role == "formula":
                 shown.append(block)
+            if last is not None and not interrupted and block.role in ("title", "unknown"):
+                if _ends_address(last, block):
+                    block.become("body", "the rest of an address")
             if block.role in ASIDE or block.role == "unknown":
                 continue
             if block.role != "body":
@@ -48,9 +51,25 @@ def _starts_plain(block: Block) -> bool:
     return first.font.bold == look.font.bold and first.font.italic == look.font.italic
 
 
+def _ends_address(first: Block, second: Block) -> bool:
+    """Whether an address goes on in the next column. It is broken anywhere, as before "#a"."""
+    last, word = first.words[-1], second.words[0]
+    return (
+        (second.page != first.page or second.box.y0 < first.box.y0)
+        and second.page - first.page <= 1
+        and last.link is not None
+        and word.link is not None
+        and last.font == word.font
+        and "/" in last.text
+        and not _FINAL.search(last.text)
+    )
+
+
 def _goes_on(first: Block, second: Block) -> bool:
     if second.marker is not None or second.page - first.page > 1:
         return False
+    if _ends_address(first, second):
+        return True
     if second.words[0].font.bold and not second.look.font.bold and not first.look.font.bold:
         return False  # "Proposition 3.3" begins something, whatever the sentence before lacks.
     if abs(first.look.size - second.look.size) > 0.06 * first.look.size:

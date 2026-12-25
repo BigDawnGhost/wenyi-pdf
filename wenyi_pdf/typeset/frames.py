@@ -68,6 +68,10 @@ def alignment_of(block: Block, page: PageLayout, columns: list[tuple[float, floa
         if sum(abs(box.x1 - peer.x1) < 1.5 for peer in peers) >= max(1, len(peers) // 4):
             return "right"
         return "center" if peers and block.row == 0 else "left"
+    if block.role in ("header", "footer") and box.x0 > page.width / 2:
+        # A running head on the right ends at the margin or the page number; an address does not.
+        others = [other for other in page.blocks if other.role == block.role and other is not block]
+        return "left" if any(abs(other.box.x0 - box.x0) < 1.5 for other in others) else "right"
     if box.width > 0.8 * (right - left):
         return "left"
     if box.x0 > left + 2 * size and any(abs(box.cx - m) < 0.012 * page.width for m in middles):
@@ -123,8 +127,8 @@ def frame_of(
     level = Box(0, box.y0, 1, box.y1)
     beside = [
         o.x0 - 0.4 * size
-        for o in [*obstacles, *strokes]
-        if o.x0 >= x1 - 0.5 and o.y_overlap(level) > 1
+        for o in [*obstacles, *strokes, *page.drawings]
+        if o.x0 >= x1 - 0.5 and (o.y_overlap(level) > 1 or box.y0 < o.cy < box.y1)
     ]
     right = max(x1, min([limit, *beside]))
     if align == "center":
@@ -144,8 +148,12 @@ def frame_of(
             clear = min(clear, other.y0 - 0.5 * size)
     top = block.lines[0].y - 0.88 * size
     # Descenders of the last line may reach as far as those of the original did. Wider lines may
-    # not, if something follows at once: then the last baseline comes no nearer to it.
+    # not, if something follows at once: then the last baseline comes no nearer to it. Else they
+    # may take half of the white, so that a text as long as before is not set closer than others.
+    own = (box.y1 + clear) / 2 if clear > box.y1 else block.lines[-1].y + 0.12 * size
     height = max(clear, box.y1) - top
+    # A formula in the first line may reach above it, and it did so in the original.
+    over = min(max(0.0, top - box.y0), size)
     return (
         {
             "x": x0,
@@ -153,8 +161,9 @@ def frame_of(
             "width": right - x0,
             "height": max(height, 1.0 * size),
             "printed": max(box.y1 - top, 1.0 * size),
-            "own": (box.y1 if clear > box.y1 else block.lines[-1].y + 0.12 * size) - top,
+            "own": own - top,
             "reach": clear - top,
+            "over": over,
         },
         indent,
     )

@@ -11,8 +11,16 @@ _SUBSET = re.compile(r"^[A-Z]{6}\+")
 _BOLD = re.compile(r"bold|black|heavy|semibd|demi|-(?:bd|sb)\b|bdit|mediumcond|-(?:b|bi)$", re.I)
 _ITALIC = re.compile(r"ital|obli|slanted|-it\b|bdit|kursiv|-(?:i|bi)$", re.I)
 _SANS = re.compile(r"sans|arial|helvet|gothic|verdana|calibri|tahoma|univers|frutiger|gotham", re.I)
-_SERIF = re.compile(r"serif|times|roman|garamond|georgia|minion|cmr|nimbusrom|palat|book", re.I)
-_MONO = re.compile(r"mono|courier|consol|cmtt|typewriter", re.I)
+_SERIF = re.compile(
+    r"serif|times|roman|garamond|georgia|minion|nimbusrom|palat|book|charter|cambria|century"
+    r"|caslon|baskerv|didot|bodoni|utopia|libertin|termes|pagella|schola|stix|mincho|song"
+    # Computer Modern and its descendants; their bold and italic faces do not say it otherwise.
+    r"|^(?:cm|cs|ec|sf)(?:r|bx|b|ti|sl|csc|cc|bxti|bxsl)\d",
+    re.I,
+)
+_MONO = re.compile(
+    r"mono|courier|consol|typewriter|nimbusmon|^(?:cm|cs|ec|sf|lm|t1x|tcx)b?tt", re.I
+)
 _MATH = re.compile(
     r"^(cmmi|cmsy|cmex|msam|msbm|eufm|stix.*math|.*math)|symbol|mt-?extra"
     # Advent 3B2, which typeset many journals, names its text fonts after their families but its
