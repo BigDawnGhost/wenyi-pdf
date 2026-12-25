@@ -10,6 +10,7 @@ from .blocks import (
     ENDING,
     Block,
     PageLayout,
+    is_data,
     marker_of,
     split_paragraphs,
     without_marker,
@@ -17,7 +18,7 @@ from .blocks import (
 from .geometry import Box, union
 from .layout import Region
 from .read import Page
-from .tables import cells_of
+from .tables import cells_of, without_leaders
 from .text import Line, Word, lines_of, words_of
 
 ROLES = {
@@ -69,17 +70,26 @@ def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
                 block.reasons.append("body → cell: a term and its definition")
                 ordered.append((region.order + index / 1000, block))
             continue
+        if role == "toc":
+            for index, (entry, part) in enumerate(_entries(lines)):
+                block = _block("toc" if entry else "page_number", part, page.index, region.label)
+                block.room = region.box if entry else None
+                ordered.append((region.order + index / 1000, block))
+            continue
         parts = split_paragraphs(lines, prose=role not in ("title", "header", "footer"))
-        if role in ("formula", "code", "toc", "figure_text"):
+        if role in ("formula", "code", "figure_text"):
             parts = [lines] if lines else []
         for index, part in enumerate(parts):
             block = _block(role, part, page.index, region.label)
+            if role == "body" and is_data(block.text):
+                block.become("code", "digits and codes without words")
             ordered.append((region.order + index / 1000, block))
     for number, region in enumerate(tables):
         for index, cell in enumerate(cells_of(region.box, members[id(region)], page.rules)):
-            paragraphs = [cell.lines] if cell.is_number else split_paragraphs(cell.lines)
+            kept = cell.is_number or is_data(" ".join(line.text for line in cell.lines))
+            paragraphs = [cell.lines] if kept else split_paragraphs(cell.lines)
             for part, lines in enumerate(paragraphs):
-                block = _block("number_cell" if cell.is_number else "cell", lines, page.index, "table")
+                block = _block("number_cell" if kept else "cell", lines, page.index, "table")
                 block.room = cell.room
                 block.table, block.row, block.column = number, cell.row, cell.column
                 ordered.append((region.order + index / 1000 + part / 100000, block))
@@ -102,6 +112,50 @@ def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
         links=page.links,
         glyphs=page.glyphs,
     )
+
+
+def _entries(lines: list[Line]) -> list[tuple[bool, list[Line]]]:
+    """Split a table of contents into entries and the page numbers that stay where they are."""
+    bare = [(line, without_leaders(line.words)) for line in lines]
+    rows = [(line, words) for line, words in bare if words]
+    edges = [words[-1].box.x1 for _, words in rows if _PAGE_NUMBER.match(words[-1].text)]
+    starts = [words[0].box.x0 for _, words in rows]
+    found: list[tuple[bool, list[Line]]] = []
+    entry: list[Line] = []
+
+    def close() -> None:
+        nonlocal entry
+        if entry:
+            found.append((True, entry))
+        entry = []
+
+    for line, words in rows:
+        last = words[-1]
+        numbered = bool(_PAGE_NUMBER.match(last.text)) and (
+            len(words) == 1
+            or last.box.x0 - words[-2].box.x1 > line.size
+            or sum(abs(last.box.x1 - edge) < 1.5 for edge in edges) > 2
+        )
+        if numbered:
+            words = words[:-1]
+        # "Chapter 1" or "2.1" before a tab is a piece of its own and starts an entry.
+        stop = 0
+        for index, (left, right) in enumerate(zip(words, words[1:]), 1):
+            gap = (right.box.x0 - left.box.x1) / line.size
+            shared = sum(abs(right.box.x0 - start) < 1 for start in starts) > 1
+            if gap > 0.7 or (gap > 0.3 and shared):
+                stop = index
+                break
+        if stop:
+            close()
+            found.append((True, [Line(words[:stop])]))
+        if words:
+            entry.append(Line(words[stop:]))
+        if numbered:
+            close()
+            found.append((False, [Line([last])]))
+    close()
+    return found
 
 
 def _terms(lines: list[Line], page: Page) -> list[list[Line]] | None:
@@ -129,7 +183,7 @@ def _terms(lines: list[Line], page: Page) -> list[list[Line]] | None:
 def _block(role: str, lines: list[Line], page: int, label: str) -> Block:
     marker = None
     if role in ("body", "footnote", "note", "cell", "unknown"):
-        marker, lines = without_marker(lines)
+        marker, lines = without_marker(lines, note=role == "footnote")
     return Block(role, lines, page, label, marker=marker)
 
 
@@ -144,6 +198,8 @@ def _mark(words: list[Word], page: Page, regions: Sequence[Region]) -> None:
         word.formula = (
             word.unreadable or word.font.math or any(box.contains(x, y) for box in formulas)
         )
+        if re.fullmatch(r"st|nd|rd|th", word.text) and not word.unreadable:
+            word.formula = False  # "i-th" is a word to translate; only the variable is an object.
         for link in page.links:
             if link.box.contains(x, y):
                 word.link = link.annotation
@@ -255,7 +311,9 @@ _CAPTION = re.compile(
     re.I,
 )
 _ROMAN = re.compile(r"^[ivxlcdm]+$", re.I)
-_PAGE_NUMBER = re.compile(r"^(?:page|p\.|第)?\s*[-–—]?\s*(\d{1,4}|[ivxlc]{1,7})\s*[-–—]?\s*(?:页|頁)?$", re.I)
+_PAGE_NUMBER = re.compile(
+    r"^(?:page|p\.|第)?\s*[-–—]?\s*(\d{1,4}|[ivxlc]{1,7})\s*[-–—]?\s*(?:页|頁)?$", re.I
+)
 _NOTE_MARK = re.compile(r"^(?:\d{1,3}|[*†‡§]+|[a-z])$")
 
 
@@ -358,7 +416,9 @@ def _headings(pages: list[PageLayout], body: tuple[str, float, str]) -> None:
 
 def _footnotes(pages: list[PageLayout], body: tuple[str, float, str]) -> None:
     for page in pages:
-        prose = [b for b in page.blocks if b.role == "body" and b.look.signature[1] >= body[1] - 0.3]
+        prose = [
+            b for b in page.blocks if b.role == "body" and b.look.signature[1] >= body[1] - 0.3
+        ]
         for block in page.blocks:
             if block.role not in ("body", "unknown") or block.look.size > 0.93 * body[1]:
                 continue

@@ -334,9 +334,7 @@ def _read_page(index: int, page: Any, resources: Any, shown: Any) -> Page:
     interpreter = _Interpreter(resources, device)
     interpreter.render_contents(page.resources, page.contents, ctm=matrix)
     for glyph in device.glyphs:
-        glyph.box = Box(
-            glyph.box.x0, height - glyph.box.y1, glyph.box.x1, height - glyph.box.y0
-        )
+        glyph.box = Box(glyph.box.x0, height - glyph.box.y1, glyph.box.x1, height - glyph.box.y0)
         glyph.y = height - glyph.y
     _ask_pdfium(device.glyphs, shown, matrix, height)
     return Page(

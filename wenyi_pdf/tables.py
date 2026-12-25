@@ -6,10 +6,11 @@ import re
 import statistics
 from collections import Counter
 from dataclasses import dataclass
+from itertools import groupby
 
 from .blocks import BULLET, ENDING, spaced
 from .geometry import Box
-from .read import Rule
+from .read import Glyph, Rule
 from .text import Line, Word, lines_of
 
 NUMBER = re.compile(r"^[\s\d.,:;%‰$€£¥#°+\-–−—()\[\]<>=≤≥≈~±×*/†‡|]*$")
@@ -54,7 +55,7 @@ class Cell:
 
 
 def cells_of(box: Box, words: list[Word], rules: list[Rule]) -> list[Cell]:
-    words = [_without_leader(word, words) for word in words if not _is_leader(word, words)]
+    words = without_leaders(words)
     if not words:
         return []
     inside = [rule for rule in rules if box.grow(4).overlap(rule.box.grow(0.5)) > 0]
@@ -76,6 +77,26 @@ def cells_of(box: Box, words: list[Word], rules: list[Rule]) -> list[Cell]:
             row += 1
     _give_room(cells, columns, level, box)
     return cells
+
+
+def without_leaders(words: list[Word]) -> list[Word]:
+    """Leave out the rows of dots that lead the eye to a number."""
+    words = [part for word in words for part in _unglue(word)]
+    return [_without_leader(word, words) for word in words if not _is_leader(word, words)]
+
+
+def _unglue(word: Word) -> list[Word]:
+    """Take "Purpose......12" apart, where the dots touch the words."""
+    parts: list[list[Glyph]] = [[]]
+    for dots, run in groupby(word.glyphs, key=lambda glyph: glyph.text in (".", "·", "…", "_")):
+        glyphs = list(run)
+        if dots and len(glyphs) >= 4:
+            parts += [glyphs, []]
+        else:
+            parts[-1] += glyphs
+    if len(parts) == 1:
+        return [word]
+    return [Word(part, word.formula, word.underline, word.link) for part in parts if part]
 
 
 def _is_leader(word: Word, words: list[Word]) -> bool:
@@ -113,7 +134,9 @@ def _segments(words: list[Word], upright: list[Box]) -> list[Segment]:
             for left, right in zip(line.words, line.words[1:]):
                 gap = right.box.x0 - left.box.x1
                 size = max(left.size, right.size)
-                level = min(left.size, right.size) < 0.85 * size or abs(left.y - right.y) < 0.12 * size
+                level = (
+                    min(left.size, right.size) < 0.85 * size or abs(left.y - right.y) < 0.12 * size
+                )
                 crossed = any(
                     left.box.cx < rule.cx < right.box.cx and rule.y0 < line.y < rule.y1 + size
                     for rule in upright
@@ -123,7 +146,9 @@ def _segments(words: list[Word], upright: list[Box]) -> list[Segment]:
                 bullet = bullet and right.text not in "-–—*"
                 led = len(part) == 1 and BULLET.match(left.text) and gap < 3 * size
                 edge = gap > 0.35 * size and any(abs(right.box.x0 - x) < 1.2 for x in edges)
-                if (gap > size or crossed or not level or bullet or edge) and not (led and not crossed):
+                if (gap > size or crossed or not level or bullet or edge) and not (
+                    led and not crossed
+                ):
                     found.append(Segment(part, part[0].y))
                     part = []
                 part.append(right)
@@ -303,9 +328,11 @@ def _give_room(
         right = box.x1 - 2
         for other in cells:
             for line in other.lines:
-                if other is not cell and line.box.x0 >= x1 - 1 and line.box.y_overlap(
-                    Box(0, y0, 1, y1)
-                ) > 0:
+                if (
+                    other is not cell
+                    and line.box.x0 >= x1 - 1
+                    and line.box.y_overlap(Box(0, y0, 1, y1)) > 0
+                ):
                     right = min(right, line.box.x0 - 4)
         right = max(x1, right)
         if cell.column + 1 < len(columns) and x1 < columns[cell.column + 1][0]:
@@ -316,8 +343,10 @@ def _give_room(
                 bottom = min(bottom, rule.y0 - 1)
         for other in cells:
             for line in other.lines:
-                if other is not cell and line.box.y0 >= y1 - 2 and line.box.x_overlap(
-                    Box(x0, 0, right, 1)
-                ) > 0:
+                if (
+                    other is not cell
+                    and line.box.y0 >= y1 - 2
+                    and line.box.x_overlap(Box(x0, 0, right, 1)) > 0
+                ):
                     bottom = min(bottom, line.box.y0 - 1)
         cell.room = Box(x0, y0, right, max(bottom, y1))

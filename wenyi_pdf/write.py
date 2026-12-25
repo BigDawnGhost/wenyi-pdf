@@ -178,14 +178,14 @@ def overlay(pdf: pikepdf.Pdf, page: pikepdf.Page, read: Page, layer: pikepdf.Pag
     """Draw ``layer``, a page of the displayed size, over ``page``."""
     form = pdf.copy_foreign(layer.as_form_xobject())
     name = page.add_resource(form, Name.XObject, prefix="WenyiText")
-    a, b, c, d, e, f = _inverse(read.matrix)
+    a, b, c, d, e, f = inverse(read.matrix)
     # The old content may leave its own transformation behind; close it off.
     page.contents_add(b"q\n", prepend=True)
     numbers = " ".join(f"{value:.6f}" for value in (a, b, c, d, e, f))
     page.contents_add(f"\nQ\nq {numbers} cm {name} Do Q\n".encode())
 
 
-def _inverse(matrix: Matrix) -> Matrix:
+def inverse(matrix: Matrix) -> Matrix:
     a, b, c, d, e, f = matrix
     scale = a * d - b * c
     return (

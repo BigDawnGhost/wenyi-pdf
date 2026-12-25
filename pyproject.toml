@@ -15,6 +15,7 @@ dependencies = [
     "numpy>=2",
     "pillow>=11",
     "typst>=0.15",
+    "fonttools>=4.60",
 ]
 
 [project.scripts]

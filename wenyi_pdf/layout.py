@@ -77,7 +77,7 @@ class LayoutModel:
                 Box(x0 * scale_x, y0 * scale_y, x1 * scale_x, y1 * scale_y),
                 int(order),
             )
-            for kind, score, x0, y0, x1, y1, order in rows
+            for kind, score, x0, y0, x1, y1, order in rows.tolist()
             if score >= threshold
         ]
         return _without_duplicates(regions)

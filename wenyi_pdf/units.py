@@ -189,9 +189,11 @@ def _add_word(pieces: list[Any], add: Any, word: Word, line: Line, style: dict[s
         if before.endswith(" "):
             pieces[-1] = (before[:-1], *pieces[-1][1:])
         pieces.append(("", {}, ({"note": word.text}, word.text, True)))
-    elif raised and all(char in (_RAISED if raised > 0 else _LOWERED) for char in map(ord, word.text)):
+    elif raised and all(
+        char in (_RAISED if raised > 0 else _LOWERED) for char in map(ord, word.text)
+    ):
         add(word.text.translate(_RAISED if raised > 0 else _LOWERED), style)
-    elif raised:
+    elif raised and not re.fullmatch(r"st|nd|rd|th", word.text):
         add(word.text, {**style, "raised": raised})
     else:
         add(word.text, style)

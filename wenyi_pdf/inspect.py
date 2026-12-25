@@ -69,9 +69,7 @@ def draw(source: str | Path, page: PageLayout, target: Path, *, scale: float = 2
             pen.text((box[0] + 2, box[1] - 12), f"{index} {block.role}", fill=color, font=font)
         if block.after is not None and block.after.page == page.index:
             other = block.after.box
-            pen.line(
-                [box[2], box[3], other.x0 * scale, other.y0 * scale], fill="#ff9100", width=3
-            )
+            pen.line([box[2], box[3], other.x0 * scale, other.y0 * scale], fill="#ff9100", width=3)
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target)
 

@@ -11,11 +11,14 @@ from .read import Font, Glyph, Link, Rule
 from .text import Line, Word, has_space
 
 # Roles a reader would name. Only "title" and "body" are prose to Wenyi.
-TRANSLATED = {"title", "body", "caption", "footnote", "note", "header", "footer", "cell", "unknown"}
-KEPT = {"page_number", "formula", "code", "reference", "toc", "figure_text", "number_cell"}
+TRANSLATED = {"title", "body", "caption", "footnote", "note", "header", "footer", "cell"}
+TRANSLATED |= {"toc", "unknown"}
+KEPT = {"page_number", "formula", "code", "reference", "figure_text", "number_cell"}
 
 BULLET = re.compile(r"^[•●○▪■□◦‣⁃∙·*†‡§\-–—\uf000-\uf0ff]+$|^o$")
-NUMBERING = re.compile(r"^(?:\(?(?:\d{1,3}|[a-zA-Z]|[ivxlIVXL]{1,5})[.)]|\d{1,2}(?:\.\d{1,2})+\.?)$")
+NUMBERING = re.compile(
+    r"^(?:\(?(?:\d{1,3}|[a-zA-Z]|[ivxlIVXL]{1,5})[.)]|(?:\d{1,2}|[A-Z])(?:\.\d{1,2})+\.?)$"
+)
 ENDING = re.compile(r"[.!?:;。！？：；…][\"'”’)\]）」』]*$")
 
 
@@ -172,17 +175,33 @@ def marker_of(line: Line) -> Word | None:
         return first
     if NUMBERING.match(first.text) and gap > 0.45 * first.size:
         return first
-    if first.size < 0.85 * line.size and first.y < line.y - 0.1 * line.size:
+    lift = (line.y - first.y) / line.size
+    if lift > 0.2 or (lift > 0.1 and first.size < 0.95 * line.size):
         if re.match(r"^(?:\d{1,3}|[a-z]|[*†‡§]+)$", first.text):
             return first  # The number of a footnote.
     return None
 
 
-def without_marker(lines: list[Line]) -> tuple[Word | None, list[Line]]:
+def without_marker(lines: list[Line], *, note: bool = False) -> tuple[Word | None, list[Line]]:
+    """Take the marker off. Fonts with small raised digits print a ``note`` number level."""
     marker = marker_of(lines[0]) if lines else None
+    if marker is None and note and len(lines[0].words) > 1:
+        first, second = lines[0].words[:2]
+        if re.match(r"^\d{1,3}$", first.text) and second.box.x0 - first.box.x1 > 0.2 * first.size:
+            marker = first
     if marker is None:
         return None, lines
     return marker, [Line([word for word in lines[0].words if word is not marker]), *lines[1:]]
+
+
+def is_data(text: str) -> bool:
+    """Constants, hashes and bit strings: long hexadecimal numbers, or hardly a word at all."""
+    tokens = text.split()
+    if tokens and all(re.fullmatch(r"(?:0x)?[0-9a-fA-F]{8,}", token) for token in tokens):
+        return True
+    words = [t for t in tokens if re.fullmatch(r"[\"'(“‘]*[^\W\d_]{2,}[\"')”’.,;:!?]*", t)]
+    codes = [t for t in tokens if re.search(r"\d", t)]
+    return len(tokens) >= 3 and len(words) < 0.2 * len(tokens) and len(codes) > 0.6 * len(tokens)
 
 
 def spaced(words: list[Word]) -> str:
