@@ -28,6 +28,7 @@ from pdfminer.utils import apply_matrix_pt, mult_matrix
 
 from ..page.geometry import Box
 from ..page.glyphs import UNREADABLE, Font, Glyph, Link, Matrix, Page, StreamPath, Stroke
+from ..page.problems import STRICT, Problems
 from ..rules.fonts import describe, spelled
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
@@ -89,6 +90,7 @@ class _Device(PDFTextDevice):
         super().__init__(resources)
         self.glyphs: list[Glyph] = []
         self.strokes: list[tuple[tuple[float, float, float, float], StreamPath, int, bool]] = []
+        self.drawings: list[tuple[float, float, float, float]] = []
         self.shows: dict[StreamPath, int] = {}
         self.paints: dict[StreamPath, int] = {}
         self.draws: dict[StreamPath, int] = {}
@@ -242,18 +244,25 @@ class _Device(PDFTextDevice):
     def paint_mask(self, image: PDFStream) -> None:
         """Some programs draw the bar of a fraction as an image of one pixel."""
         index = self.next_paint()
-        points = [apply_matrix_pt(self.ctm, p) for p in ((0, 0), (1, 0), (0, 1), (1, 1))]
-        xs, ys = [p[0] for p in points], [p[1] for p in points]
-        box = (min(xs), min(ys), max(xs), max(ys))
+        box = self._picture()
         if min(box[2] - box[0], box[3] - box[1]) <= 2 and _is_solid(image):
             self.strokes.append((box, tuple(self.path), index, True))
+        else:
+            self.drawings.append(box)
+
+    def render_image(self, name: str, stream: PDFStream) -> None:
+        self.drawings.append(self._picture())
+
+    def _picture(self) -> tuple[float, float, float, float]:
+        """Where an image is shown: PDF gives it a square of one by one."""
+        return _around(apply_matrix_pt(self.ctm, p) for p in ((0, 0), (1, 0), (0, 1), (1, 1)))
 
     def paint_path(self, gstate: Any, stroke: bool, fill: bool, evenodd: bool, path: Any) -> None:
         stream = tuple(self.path)
         index = self.next_paint()
         lines: list[tuple[float, float, float, float]] = []
         shapes: list[list[tuple[float, float]]] = []
-        curved = False
+        bends: list[tuple[float, float]] = []  # What pulls the curves; they stay between these.
         for step in path:
             op, points = step[0], step[1:]
             if op == "m":
@@ -266,20 +275,36 @@ class _Device(PDFTextDevice):
             elif op == "h":
                 lines.append((*shapes[-1][-1], *shapes[-1][0]))
             else:
-                curved = True
+                bends += [apply_matrix_pt(self.ctm, points[i : i + 2]) for i in (0, 2)]
                 shapes[-1].append(apply_matrix_pt(self.ctm, points[-2:]))
         found: list[tuple[float, float, float, float]] = []
         for shape in shapes:
-            xs, ys = [p[0] for p in shape], [p[1] for p in shape]
-            box = (min(xs), min(ys), max(xs), max(ys))
+            box = _around(shape)
             if len(shape) >= 4 and min(box[2] - box[0], box[3] - box[1]) <= 2:
                 found.append(box)  # A bar drawn as a thin rectangle, filled or outlined.
-        alone = not curved and len(shapes) == 1
+        alone = not bends and len(shapes) == 1
         if stroke and not found:
             found = lines
             alone = alone and len([line for line in lines if line[:2] != line[2:]]) == 1
         if stroke or fill:
             self.strokes.extend((box, stream, index, alone) for box in found)
+        if shapes and not (found and alone) and (stroke or not _is_white(gstate)):
+            self.drawings.append(_around([*bends, *(point for shape in shapes for point in shape)]))
+
+
+def _around(points: Iterable[tuple[float, float]]) -> tuple[float, float, float, float]:
+    points = list(points)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _is_white(gstate: Any) -> bool:
+    """Some programs lay white areas below their text; nobody sees them."""
+    color = gstate.ncolor
+    values = list(color) if isinstance(color, (tuple, list)) else [color]
+    if gstate.ncs.name not in ("DeviceGray", "DeviceRGB", "DeviceCMYK", "CalRGB", "ICCBased"):
+        return False  # The numbers may mean ink, not light.
+    return values in ([1], [1, 1, 1], [0, 0, 0, 0])
 
 
 def _is_solid(image: PDFStream) -> bool:
@@ -334,21 +359,36 @@ class _Interpreter(PDFPageInterpreter):
             self.device.set_ctm(self.ctm)
 
 
-def read_pages(path: str | Path, pages: Iterable[int] | None = None) -> Iterator[Page]:
-    """Yield the selected pages, counted from zero, or all of them."""
+def read_pages(
+    path: str | Path, pages: Iterable[int] | None = None, problems: Problems = STRICT
+) -> Iterator[Page]:
+    """Yield the selected pages, counted from zero, or all of them.
+
+    A page that cannot be read is left out, and so stays as it is in the new file.
+    """
     wanted = None if pages is None else set(pages)
     renderer = pdfium.PdfDocument(path)
     resources = _Fonts()
     try:
         with open(path, "rb") as file:
-            for index, page in enumerate(PDFPage.get_pages(file)):
+            found = enumerate(PDFPage.get_pages(file))
+            while item := problems.attempt(
+                "finding the next page", next, found, None, default=None
+            ):
+                index, page = item
                 if wanted is None or index in wanted:
-                    yield _read_page(index, page, resources, renderer[index])
+                    read = problems.attempt(
+                        f"page {index + 1}, reading",
+                        lambda: _read_page(index, page, resources, renderer[index], problems),
+                        default=None,
+                    )
+                    if read is not None:
+                        yield read
     finally:
         renderer.close()
 
 
-def _read_page(index: int, page: Any, resources: Any, shown: Any) -> Page:
+def _read_page(index: int, page: Any, resources: Any, shown: Any, problems: Problems) -> Page:
     matrix, width, height = _page_matrix(page)
     device = _Device(resources)
     device.set_ctm(matrix)
@@ -358,15 +398,24 @@ def _read_page(index: int, page: Any, resources: Any, shown: Any) -> Page:
         glyph.box = Box(glyph.box.x0, height - glyph.box.y1, glyph.box.x1, height - glyph.box.y0)
         glyph.y = height - glyph.y
     _ask_pdfium(device.glyphs, shown, matrix, height)
-    _hide_covered(device.glyphs, shown)
+    problems.attempt(
+        f"page {index + 1}, looking for hidden text",
+        _hide_covered,
+        device.glyphs,
+        shown,
+        default=None,
+    )
+    strokes, others = _strokes(device, height)
     return Page(
         index=index,
         width=width,
         height=height,
         matrix=matrix,
         glyphs=device.glyphs,
-        strokes=list(_strokes(device, height)),
+        strokes=strokes,
         links=list(_links(page, matrix, height)),
+        drawings=[Box(x0, height - y1, x1, height - y0) for x0, y0, x1, y1 in device.drawings]
+        + others,
         shows=device.shows,
         paints=device.paints,
     )
@@ -391,7 +440,7 @@ def _page_matrix(page: Any) -> tuple[Matrix, float, float]:
 def _ask_pdfium(glyphs: list[Glyph], shown: Any, matrix: Matrix, height: float) -> None:
     """Take colours, and characters the fonts do not name, from PDFium's glyph at that spot."""
     text = shown.get_textpage()
-    found: dict[tuple[int, int], tuple[str, str, Box | None]] = {}
+    found: dict[tuple[int, int], list[tuple[float, float, str, str, Box | None]]] = {}
     x, y = fpdf.c_double(), fpdf.c_double()
     r, g, b, a = (fpdf.c_uint() for _ in range(4))
     edges = [fpdf.c_double() for _ in range(4)]  # Left, right, bottom, top.
@@ -405,6 +454,7 @@ def _ask_pdfium(glyphs: list[Glyph], shown: Any, matrix: Matrix, height: float) 
         if fpdf.FPDFText_GetFillColor(text, index, r, g, b, a):
             color = f"#{r.value:02x}{g.value:02x}{b.value:02x}"
         px, py = apply_matrix_pt(matrix, (x.value, y.value))
+        py = height - py
         ink = None
         if fpdf.FPDFText_GetCharBox(text, index, *edges):
             corners = [
@@ -414,22 +464,31 @@ def _ask_pdfium(glyphs: list[Glyph], shown: Any, matrix: Matrix, height: float) 
             ]
             xs, ys = [c[0] for c in corners], [height - c[1] for c in corners]
             ink = Box(min(xs), min(ys), max(xs), max(ys))
-        found.setdefault((round(px), round(height - py)), (chr(code) if code else "", color, ink))
+        name = chr(code) if code else ""
+        found.setdefault((round(px), round(py)), []).append((px, py, name, color, ink))
     for glyph in glyphs:
         column, row = round(glyph.x), round(glyph.y)
-        for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
-            match = found.get((column + dx, row + dy))
-            if match:
-                glyph.color = match[1]
-                if glyph.text == UNREADABLE and match[0].isprintable() and match[0].strip():
-                    glyph.text = match[0]
-                if glyph.font.math and match[2] is not None and match[2].area:
-                    # Large signs hang far from their baseline; only their ink says where they are.
-                    ink = match[2]
-                    glyph.box = Box(
-                        min(glyph.box.x0, ink.x0), ink.y0, max(glyph.box.x1, ink.x1), ink.y1
-                    )
-                break
+        near = [
+            item
+            for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+            for item in found.get((column + dx, row + dy), ())
+        ]
+        if not near:
+            continue
+        # An accent and its letter may start at one spot.
+        _, _, name, glyph.color, ink = min(
+            near,
+            key=lambda item: (
+                round(math.dist(item[:2], (glyph.x, glyph.y)), 1),
+                item[2] != glyph.text[:1],
+            ),
+        )
+        if glyph.text == UNREADABLE and name.isprintable() and name.strip():
+            glyph.text = name
+        glyph.ink = ink if ink is not None and ink.area else None
+        if glyph.ink is not None and (glyph.font.math or glyph.is_large):
+            # Large signs hang far from their baseline; only their ink says where they are.
+            glyph.box = Box(min(glyph.box.x0, ink.x0), ink.y0, max(glyph.box.x1, ink.x1), ink.y1)
 
 
 def _hide_covered(glyphs: list[Glyph], shown: Any, scale: float = 2.0) -> None:
@@ -448,7 +507,10 @@ def _hide_covered(glyphs: list[Glyph], shown: Any, scale: float = 2.0) -> None:
             glyph.hidden = True
 
 
-def _strokes(device: _Device, height: float) -> Iterator[Stroke]:
+def _strokes(device: _Device, height: float) -> tuple[list[Stroke], list[Box]]:
+    """The lines, and the boxes of what is no line or lies upon another one."""
+    strokes: list[Stroke] = []
+    others: list[Box] = []
     seen: set[tuple[bool, int, int, int, int]] = set()
     for (x0, y0, x1, y1), stream, paint, alone in device.strokes:
         x0, x1 = sorted((x0, x1))
@@ -456,12 +518,13 @@ def _strokes(device: _Device, height: float) -> Iterator[Stroke]:
         box = Box(x0, height - y1, x1, height - y0)
         horizontal = box.width > box.height
         thin, long = sorted((box.width, box.height))
-        if thin > 2 or long <= max(4 * thin, 2):
-            continue
         key = (horizontal, *(round(value) for value in box))
-        if key not in seen:
-            seen.add(key)
-            yield Stroke(box, horizontal, stream, paint, alone)
+        if thin > 2 or long <= max(4 * thin, 2) or key in seen:
+            others.append(box)
+            continue
+        seen.add(key)
+        strokes.append(Stroke(box, horizontal, stream, paint, alone))
+    return strokes, others
 
 
 def _links(page: Any, matrix: Matrix, height: float) -> Iterator[Link]:

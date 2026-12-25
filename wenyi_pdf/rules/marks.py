@@ -14,6 +14,8 @@ from ..page.text import Word
 from .roles import FIGURES
 
 ACCENTS = "ˆ˜¯˙¨ˇ˘^~"
+# Unicode has letters and digits for mathematics alone: "𝑥", "𝟙". Whole words of them are text.
+_VARIABLE = re.compile("^[^\\w\\s]*[\U0001d400-\U0001d7ff]{1,2}(?!\\w)")
 
 
 def find_accents(words: list[Word]) -> None:
@@ -117,13 +119,27 @@ def find_bars(words: list[Word], page: Page, regions: Sequence[Region]) -> list[
     return found + [word for word in at_ends if round(word.box.height, 1) in heights]
 
 
+def find_small_signs(words: list[Word], page: Page) -> None:
+    find_fractions(words, _bars(page))
+    find_accents(words)
+    find_apostrophes(words)
+
+
+def _bars(page: Page) -> list[Stroke]:
+    return [stroke for stroke in page.strokes if stroke.horizontal and stroke.alone]
+
+
 def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None:
     formulas = [region.box for region in regions if region.label == "inline_formula"]
-    bars = [stroke for stroke in page.strokes if stroke.horizontal and stroke.alone]
+    bars = _bars(page)
     for before, word in zip([None, *words], words):
         x, y = word.box.cx, word.box.cy
         word.formula = (
-            word.unreadable or word.font.math or any(box.contains(x, y) for box in formulas)
+            word.unreadable
+            or word.font.math
+            or word.is_large
+            or bool(_VARIABLE.search(word.text))
+            or any(box.contains(x, y) for box in formulas)
         )
         if re.fullmatch(r"st|nd|rd|th", word.text) and before is not None:
             if word.box.x0 - before.box.x1 < 0.2 * word.size and re.search(r"[\w)-]$", before.text):
@@ -138,9 +154,6 @@ def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None
                 and stroke.box.x0 - 1.5 < x < stroke.box.x1 + 1.5
             ):
                 word.underline = stroke
-    find_fractions(words, bars)
-    find_accents(words)
-    find_apostrophes(words)
     # A stroke much longer than the words above it separates, and so does one below words that
     # stand far apart, such as the numbers of columns; neither underlines.
     covered: dict[int, list[Word]] = defaultdict(list)

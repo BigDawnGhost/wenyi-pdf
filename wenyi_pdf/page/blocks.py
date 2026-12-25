@@ -85,3 +85,5 @@ class PageLayout:
     strokes: list[Stroke]
     links: list[Link]
     glyphs: list[Glyph]
+    short_strokes: list[Stroke] = field(default_factory=list)  # Bars of small fractions.
+    drawings: list[Box] = field(default_factory=list)  # What is drawn and cannot be moved.

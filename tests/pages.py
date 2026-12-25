@@ -12,7 +12,11 @@ from wenyi_pdf.page.regions import Region
 
 
 def write_pdf(path: Path, *contents: str, link: tuple[int, int, int, int] | None = None) -> Path:
-    """Pages of 400 by 400 points; F1 is Times, F2 its bold, F3 its italic, F4 Symbol."""
+    """Pages of 400 by 400 points; F1 is Times, F2 its bold, F3 its italic, F4 Symbol.
+
+    F5 has a name that says nothing. Its "a" is a block that stands on the baseline, its "b" one
+    that hangs from it like the large signs of TeX, and its "c" a flat piece of a line.
+    """
     pdf = pikepdf.new()
     names = ("Times-Roman", "Times-Bold", "Times-Italic", "Symbol")
     fonts = Dictionary()
@@ -22,6 +26,28 @@ def write_pdf(path: Path, *contents: str, link: tuple[int, int, int, int] | None
         )
     fonts.F4.FirstChar, fonts.F4.LastChar = 97, 99
     fonts.F4.Widths = Array([631, 549, 549])
+    shapes = {"a": (0, 700), "b": (-1400, 0), "c": (600, 640)}
+    fonts.F5 = Dictionary(
+        Type=Name.Font,
+        Subtype=Name.Type3,
+        FontBBox=Array([0, -1400, 600, 700]),
+        FontMatrix=Array([0.001, 0, 0, 0.001, 0, 0]),
+        FirstChar=97,
+        LastChar=99,
+        Widths=Array([600] * 3),
+        Encoding=Dictionary(
+            Type=Name.Encoding, Differences=Array([97, *(Name(f"/{key}") for key in shapes)])
+        ),
+        CharProcs=Dictionary(
+            {
+                f"/{key}": pdf.make_stream(
+                    f"600 0 50 {low} 550 {high} d1 50 {low} 500 {high - low} re f".encode()
+                )
+                for key, (low, high) in shapes.items()
+            }
+        ),
+        Resources=Dictionary(),
+    )
     for content in contents:
         page = pdf.add_blank_page(page_size=(400, 400))
         page.Resources = Dictionary(Font=fonts)

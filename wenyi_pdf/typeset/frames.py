@@ -102,7 +102,9 @@ def frame_of(
     x0, x1 = min(lines), box.x1
     others = [min(lines[1:])] if len(lines) > 1 else [lines[0]]
     indent = lines[0] - others[0] if align in ("left", "justify") else 0.0
-    if abs(indent) < 0.4 * size:
+    # However little it is, the text may not begin on the number in front of it.
+    marked = block.marker is not None and others[0] < block.marker.box.x1
+    if abs(indent) < 0.4 * size and not marked:
         indent = 0.0
     column = next(((a, b) for a, b in columns if a - 6 < x0 < b and x1 < b + 6), None)
     obstacles = [other.box for other in page.blocks if other is not block]
@@ -136,13 +138,14 @@ def frame_of(
         x0, right = min(x0, max([start, *free])), x1
     span = Box(x0, 0, right, 1)
     foot = max([other.box.y1 for other in page.blocks if other.role != "page_number"], default=0)
-    bottom = block.room.y1 if block.room is not None else max(box.y1, min(foot, page.height))
+    clear = block.room.y1 if block.room is not None else min(max(foot, box.y1), page.height)
     for other in [*obstacles, *strokes]:
         if other.y0 >= box.y1 - 0.25 * size and other.x_overlap(span) > 0:
-            bottom = min(bottom, max(box.y1, other.y0 - 0.5 * size))
+            clear = min(clear, other.y0 - 0.5 * size)
     top = block.lines[0].y - 0.88 * size
-    # Descenders of the last line may reach as far as those of the original did.
-    height = max(bottom, box.y1) - top
+    # Descenders of the last line may reach as far as those of the original did. Wider lines may
+    # not, if something follows at once: then the last baseline comes no nearer to it.
+    height = max(clear, box.y1) - top
     return (
         {
             "x": x0,
@@ -150,6 +153,8 @@ def frame_of(
             "width": right - x0,
             "height": max(height, 1.0 * size),
             "printed": max(box.y1 - top, 1.0 * size),
+            "own": (box.y1 if clear > box.y1 else block.lines[-1].y + 0.12 * size) - top,
+            "reach": clear - top,
         },
         indent,
     )

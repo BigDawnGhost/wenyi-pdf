@@ -42,6 +42,29 @@ class Glyph:
     advance: float  # Displacement as a TJ number, so removing the glyph can keep the pen moving.
     color: str = "#000000"
     mark: int | str | None = None  # Marked content: its number, or "Artifact" and its subtype.
+    ink: Box | None = None  # What is really drawn, which may be far from the baseline.
+
+    @property
+    def is_large(self) -> bool:
+        """A sum, a root or a tall bracket, whatever the file calls its font and its character.
+
+        Letters stand on the baseline. Such signs hang from it, or are taller than any letter.
+        """
+        if self.ink is None or self.angle:
+            return False
+        if self.ink.cy > self.y + 0.25 * self.size:
+            return self.ink.height > 0.5 * self.size
+        return self.ink.height > 1.4 * self.size and not any(map(str.isalpha, self.text))
+
+    @property
+    def is_bar(self) -> bool:
+        """A flat piece of a line that the file calls a letter."""
+        return (
+            self.ink is not None
+            and 0 < self.ink.height < 0.1 * self.size
+            and self.text.isascii()
+            and self.text.isalpha()
+        )
 
 
 @dataclass(frozen=True)
@@ -75,9 +98,14 @@ class Page:
     glyphs: list[Glyph]
     strokes: list[Stroke]
     links: list[Link]
+    drawings: list[Box] = field(default_factory=list)  # Pictures, curves and coloured areas.
     # How many operations of a kind each stream was read to hold; the writer checks them.
     shows: dict[StreamPath, int] = field(default_factory=dict)
     paints: dict[StreamPath, int] = field(default_factory=dict)
+
+    @property
+    def short_strokes(self) -> list[Stroke]:
+        return [stroke for stroke in self.strokes if not stroke.is_long]
 
     @property
     def long_strokes(self) -> list[Stroke]:

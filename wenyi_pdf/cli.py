@@ -5,10 +5,14 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pypdfium2 as pdfium
 
 from . import layout, typeset
+
+if TYPE_CHECKING:
+    from .document import Document
 
 
 def main() -> None:
@@ -41,6 +45,13 @@ def main() -> None:
     make.add_argument("--to", dest="target_language", default="zh")
     make.add_argument("--genre", default="academic", choices=["academic", "literary"])
     make.add_argument("--typesetter", choices=typeset.ENGINES, default=typeset.DEFAULT)
+    make.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="translate up to N parts at once; they do not see each other's new terms",
+    )
     group = make.add_mutually_exclusive_group(required=True)
     group.add_argument("--model", help='a model for Wenyi, such as "deepseek"; requests cost money')
     group.add_argument(
@@ -55,12 +66,13 @@ def main() -> None:
     # Imported late: --help should not load the models' libraries.
     from .document import read
     from .output.inspect import draw, dump
+    from .page.problems import Unusable
     from .translate.texts import read_texts, write_texts
 
     pages = page_numbers(options.pages, options.source)
     try:
         document = read(options.source, pages, layout=options.layout, without=options.without)
-    except ValueError as error:
+    except (Unusable, ValueError, OSError) as error:
         raise SystemExit(str(error)) from None
     if options.command == "inspect":
         for page in document.layouts:
@@ -72,19 +84,25 @@ def main() -> None:
         write_texts(options.file, document.paragraphs)
         print(f"{len(document.paragraphs)} texts in {options.file}")
         return
+    if not document.paragraphs:
+        failed = "".join(f"\n  {problem}" for problem in document.problems.found)
+        raise SystemExit(f"No text to translate; are the pages pictures of text?{failed}")
     if options.texts:
         missed = read_texts(options.texts, document.paragraphs)
         if missed:
             print(f"{missed} texts have no translation and stay as they are")
     else:
-        _translate(document.paragraphs, options)
+        try:
+            _translate(document, options)
+        except Unusable as error:
+            raise SystemExit(str(error)) from None
     report = document.write(
         options.target, language=options.target_language, typesetter=options.typesetter
     )
     print("\n".join(report.lines()))
 
 
-def _translate(paragraphs: list, options: argparse.Namespace) -> None:
+def _translate(document: Document, options: argparse.Namespace) -> None:
     import wenyi_core as wy
 
     from .translate.desktop import desktop_model
@@ -99,7 +117,16 @@ def _translate(paragraphs: list, options: argparse.Namespace) -> None:
         model = options.model
     engine = wy.Engine(model, options.source_language, options.target_language, genre=options.genre)
     project = options.target.with_suffix(".pretend.wenyi" if options.pretend else ".wenyi")
-    translate(engine, project, paragraphs, terms=not options.pretend, progress=_progress)
+    translate(
+        engine,
+        project,
+        document.paragraphs,
+        names=document.names,
+        terms=not options.pretend,
+        jobs=max(1, options.jobs),
+        progress=_progress,
+        problems=document.problems,
+    )
     print(engine.usage())
 
 
@@ -111,7 +138,10 @@ def page_numbers(text: str | None, source: Path) -> list[int] | None:
     """Read "1-3,7", counted from one, as positions counted from zero."""
     if not text:
         return None
-    document = pdfium.PdfDocument(source)
+    try:
+        document = pdfium.PdfDocument(source)
+    except (OSError, pdfium.PdfiumError) as error:
+        raise SystemExit(f"{source.name} cannot be opened as a PDF: {error}") from None
     count = len(document)
     document.close()
     found: set[int] = set()

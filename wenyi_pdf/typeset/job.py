@@ -10,6 +10,7 @@ from ..page.blocks import Block, PageLayout
 from ..page.geometry import Box
 from ..page.paragraph import Paragraph
 from . import DEFAULT, Typesetter, load
+from .arrange import Move, arrange, boxes_of
 from .fonts import FONTS
 from .frames import alignment_of, columns_of, frame_of
 from .tokens import groups_of
@@ -38,7 +39,8 @@ class Typeset:
     pdf: bytes
     pages: list[int]  # Index in the source document of every page of ``pdf``.
     settings: list[Setting]
-    frames: dict[int, list[Box]] = field(default_factory=dict)  # Where new text may stand.
+    frames: dict[int, list[Box]] = field(default_factory=dict)  # Where the page may change.
+    moves: dict[int, list[Move]] = field(default_factory=dict)  # Formulas and bullets, by page.
 
 
 def typeset(
@@ -46,11 +48,21 @@ def typeset(
     paragraphs: list[Paragraph],
     language: str = "zh",
     engine: str | Typesetter = DEFAULT,
+    arranged: bool = True,
 ) -> Typeset:
+    """Set the translations; without ``arranged``, every one keeps the place of its original."""
     engine = load(engine)
     job, frames = make_job(pages, paragraphs, language)
     settings = _harmonize(job["units"], {item["id"]: item for item in engine.measure(job)})
-    return Typeset(engine.render(job), [page.index for page in pages], settings, frames)
+    chains = [chain for paragraph in paragraphs for chain in paragraph.places]
+    moves = arrange(engine, job, pages, chains) if arranged else {}
+    for index, found in moves.items():
+        frames[index] += boxes_of(found)
+    for unit, chain in zip(job["units"], chains):
+        for frame, block in zip(unit["frames"], chain):
+            if "pitch" in frame:
+                frames[block.page].append(_box(frame, unit["size"]))
+    return Typeset(engine.render(job), [page.index for page in pages], settings, frames, moves)
 
 
 def make_job(
@@ -67,9 +79,7 @@ def make_job(
             unit = _unit(paragraph, chain, by_index, margins, language)
             unit["id"] = f"{paragraph.unit.id}#{copy}"
             for block, frame in zip(chain, unit["frames"]):
-                y = frame["baseline"] - 0.88 * unit["size"]
-                box = Box(frame["x"], y, frame["x"] + frame["width"], y + frame["height"])
-                frames[block.page].append(box)
+                frames[block.page].append(_box(frame, unit["size"]))
                 frame["page"] = numbers[block.page]
             units.append(unit)
     job = {
@@ -81,6 +91,11 @@ def make_job(
         "units": units,
     }
     return job, dict(frames)
+
+
+def _box(frame: dict[str, Any], size: float) -> Box:
+    y = frame["baseline"] - 0.88 * size
+    return Box(frame["x"], y, frame["x"] + frame["width"], y + frame["height"])
 
 
 def _harmonize(units: list[dict[str, Any]], found: dict[str, Any]) -> list[Setting]:

@@ -58,7 +58,7 @@ def starts_item(line: Line) -> bool:
     return marker_of(line) is not None
 
 
-def without_marker(lines: list[Line], *, note: bool = False) -> tuple[Word | None, list[Line]]:
+def without_marker(lines: list[Line], note: bool = False) -> tuple[Word | None, list[Line]]:
     """Take the marker off. Fonts with small raised digits print a ``note`` number level."""
     marker = marker_of(lines[0]) if lines else None
     if marker is None and note and len(lines[0].words) > 1:

@@ -24,7 +24,7 @@ FORMULA = {"object": True, "tracer": "f", "width": 20, "height": 16, "depth": 5,
 def frame(height: float, page: int = 0) -> dict:
     """Room for twenty letters in a line; the first one stands at a height of 60."""
     place = {"x": 20, "baseline": 60, "width": 200}
-    return {**place, "height": height, "printed": height, "page": page}
+    return {**place, "height": height, "printed": height, "own": height, "page": page}
 
 
 def unit(tokens: list[dict], frames: list[dict], pitch: float, **more) -> dict:
@@ -143,7 +143,7 @@ def test_the_last_line_of_a_page_is_not_stretched_either(width, right):
 @pytest.mark.parametrize(("letters", "widest"), [(75, 12.6), (55, 15), (20, 15)])
 def test_a_shorter_translation_takes_the_place_with_wider_lines(letters, widest):
     """The original had four lines of ten points at a pitch of twelve, and white below them."""
-    place = {**frame(90), "printed": 46}
+    place = {**frame(90), "own": 46}
     tokens = [LETTER] * letters
     text = unit(tokens, [place], 12, wide=1.5)
     # Four lines have no room to move apart, three and one do.

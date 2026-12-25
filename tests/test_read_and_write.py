@@ -134,6 +134,7 @@ def test_a_solid_stencil_is_a_stroke(tmp_path, image, found):
     source = write_pdf(tmp_path / "a.pdf", f"10 10 50 1 re f {image}{text}{image}{text}")
     page = next(read_pages(source))
     assert len(page.strokes) == 1 + found
+    assert len(page.drawings) == 2 - found  # Every picture, or the line that covers its like.
     assert page.paints == {(): 3}
     with pikepdf.open(source) as pdf:
         ((alone, _),) = isolate(pdf, pdf.pages[0], page, [(page.glyphs[:1], page.strokes[1:])])
@@ -181,3 +182,17 @@ def test_letters_of_a_formula_keep_their_distance(tmp_path):
     assert [glyph.text for glyph in alone] == ["x", "2", "y"]
     for new, old in zip(alone, wanted):
         assert (new.x, new.y) == pytest.approx((old.x, old.y), abs=0.01)
+
+
+def test_pictures_are_drawings(tmp_path):
+    """Whatever is moved must know what it would leave behind."""
+    source = write_pdf(tmp_path / "a.pdf", "q 30 0 0 20 100 300 cm /Im Do Q")
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        entries = {"/Type": Name.XObject, "/Subtype": Name.Image, "/ColorSpace": Name.DeviceGray}
+        entries |= {"/Width": 1, "/Height": 1, "/BitsPerComponent": 8}
+        pdf.pages[0].Resources.XObject = Dictionary(Im=pdf.make_stream(b"\x80", entries))
+        pdf.save(source)
+    page = next(read_pages(source))
+    assert not page.strokes
+    ((x0, y0, x1, y1),) = page.drawings
+    assert (x0, y0, x1, y1) == pytest.approx((100, 80, 130, 100))

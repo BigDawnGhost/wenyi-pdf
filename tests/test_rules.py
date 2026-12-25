@@ -80,6 +80,8 @@ def test_wrong_names_of_signs_are_put_right_only_in_the_fonts_known_for_them():
 @pytest.mark.parametrize("sign_font", [MATH, OTHER])
 def test_a_root_drawn_in_pieces_belongs_to_the_line_below_its_bar(sign_font):
     bar = [piece for n in range(4) for piece in glyphs("ffi", 25 + 4 * n, 92, MATH)]
+    for piece in bar:  # Letters by name, a line by what is printed.
+        piece.ink = Box(piece.x, 91.6, piece.x + 5, 92)
     sign = glyphs("p", 20, 92, sign_font)
     row = [*glyphs("of", 0, 100), *sign, *bar, *glyphs("xy", 25, 100, SLANTED)]
     (line,) = lines_of(words_of(row))
@@ -87,9 +89,82 @@ def test_a_root_drawn_in_pieces_belongs_to_the_line_below_its_bar(sign_font):
     assert line.y == 100 and len(line.words[1].glyphs) == 5
 
 
-def test_an_ordinary_ligature_is_no_root():
-    (line,) = lines_of(words_of([*glyphs("e", 0, 100), *glyphs("ffi", 5, 100)]))
-    assert line.text == "effi"
+@pytest.mark.parametrize("font", [TEXT, MATH])
+def test_ordinary_ligatures_are_no_root(font):
+    row = [*glyphs("ffi", 0, 100, font), *glyphs("ffi", 5, 100, font)]
+    for letter in row:
+        letter.ink = Box(letter.x, 93, letter.x + 5, 100)
+    (line,) = lines_of(words_of(row))
+    assert line.text == "ffiffi"
+
+
+@pytest.mark.parametrize(
+    ("text", "ink", "large"),
+    [
+        ("\x10", (100, 124), True),  # A bracket whose name nobody knows.
+        ("(", (99, 111), True),
+        ("X", (100, 114), True),  # What TeX calls its sum.
+        ("|", (88, 103), True),
+        ("(", (92, 102), False),
+        ("g", (95.5, 102.2), False),
+        (",", (98.6, 101.6), False),
+        ("ع", (96.5, 105.5), False),
+        ("Ǻ", (86, 100.5), False),
+    ],
+)
+def test_what_is_printed_tells_a_large_sign(text, ink, large):
+    (glyph,) = glyphs(text, 0, 100)
+    glyph.ink = Box(0, ink[0], 4, ink[1])
+    assert glyph.is_large is large
+
+
+def test_a_large_sign_is_a_word_of_its_own():
+    """Else the letter behind it in the same font would seem to hang from the line, too."""
+    row = glyphs("Xab", 0, 100)
+    row[0].ink = Box(0, 100, 5, 114)
+    assert [part.text for part in words_of(row)] == ["X", "ab"]
+
+
+def test_large_signs_of_an_unknown_font_belong_to_their_formula(tmp_path):
+    """The brackets of a displayed formula are printed far below the baseline they start from."""
+    content = (
+        "BT /F1 10 Tf 50 350 Td (We choose the smaller part, so that) Tj "
+        "/F5 10 Tf 70 -24 Td ({0}) Tj /F1 10 Tf 8 -9 Td (max x) Tj /F5 10 Tf 26 9 Td ({0}) Tj "
+        "/F1 10 Tf -104 -40 Td (holds for all of them.) Tj ET"
+    )
+    regions = [
+        region("text", (48, 38, 300, 56), 0),
+        region("display_formula", (118, 73, 165, 90), 1),
+        region("text", (48, 108, 300, 126), 2),
+    ]
+
+    def formula(sign: str) -> list[str]:
+        (page,) = read_pages(write_pdf(tmp_path / "a.pdf", content.format(sign)))
+        blocks = structure_page(page, regions).blocks
+        return [block.text.replace(" ", "") for block in blocks if block.role == "formula"]
+
+    assert formula("b") == ["bmaxxb"]
+    assert formula("a") == ["maxx"]
+
+
+def test_a_large_sign_in_a_sentence_is_an_object_of_its_line(tmp_path):
+    content = (
+        "BT /F1 10 Tf 50 350 Td (When the ) Tj /F5 10 Tf 45 8 Td (b) Tj /F1 10 Tf 8 -8 Td "
+        "(is small we stop here) Tj ET"
+    )
+    (page,) = read_pages(write_pdf(tmp_path / "a.pdf", content))
+    layouts = correct([structure_page(page, [region("text", (45, 38, 300, 58))])])
+    (paragraph,) = paragraphs_of(layouts)
+    assert paragraph.unit.text.text == "When the \ufffc is small we stop here"
+
+
+@pytest.mark.parametrize(
+    ("text", "formula"), [("𝟙", True), ("(𝑥", True), ("𝐓𝐡𝐞", False), ("1", False)]
+)
+def test_letters_that_unicode_keeps_for_mathematics_are_formulas(text, formula):
+    words = [Word(glyphs(text, 0, 100))]
+    mark_words(words, Page(0, 400, 400, (1, 0, 0, 1, 0, 0), [], [], []), [])
+    assert words[0].formula is formula
 
 
 def test_a_long_exponent_stays_with_its_base():

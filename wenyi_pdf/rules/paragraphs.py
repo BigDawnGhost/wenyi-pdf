@@ -10,7 +10,7 @@ from .lists import marker_of, starts_item
 ENDING = re.compile(r"[.!?:;。！？：；…][\"'”’)\]）」』]*$")
 
 
-def split_paragraphs(lines: list[Line], *, prose: bool = True) -> list[list[Line]]:
+def split_paragraphs(lines: list[Line], prose: bool = True) -> list[list[Line]]:
     """Cut the lines of one region where a new paragraph starts."""
     if len(lines) < 2:
         return [lines] if lines else []

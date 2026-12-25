@@ -6,11 +6,12 @@
 PDF ─ 读字形 ─ 版面模型 ─ 规则 ─ wy.Unit ─ Wenyi 翻译与对齐 ─ Typst 排版 ─ 切掉旧字、盖上新字 ─ 自检
 ```
 
-- 只切掉被翻译的字，其余图形、表格线、图片、页码原封不动。
+- 只切掉被翻译的字，以及跟着译文移动的展示公式和项目符号；其余图形、表格线、图片、页码原封不动。
 - 公式、上标注号作为占位符跟着句子走；公式用原字形重印，仍可搜索和复制。
 - 粗体、斜体、颜色、链接交给 Wenyi 的富文本对齐，落在译文对应的词上。
 - 被展示公式隔开、跨栏或跨页的一句话，作为一段翻译，再拆回原来的几个框。
 - 完成后逐页比较像素：译文以外的地方若有变化，会写在报告里。
+- 某条规则、某一段或某一页出错时，只有那一处保留原样，其余照常翻完，报告里写明是哪里。
 
 目录结构、怎么换版面模型或排版引擎见 [docs/architecture.md](docs/architecture.md)；规则、证据和已知缺口见 [docs/rules.md](docs/rules.md)，测量数字见 [docs/measurement.md](docs/measurement.md)。
 
@@ -33,6 +34,9 @@ uv run wenyi-pdf translate paper.pdf paper.zh.pdf --pages 1-10 --pretend
 
 # 翻译：按 Wenyi 的方式从环境变量读 Key，会产生费用
 uv run wenyi-pdf translate paper.pdf paper.zh.pdf --pages 1-10 --model deepseek
+
+# 同时翻译 8 批，快得多；同一轮的各批看不到彼此的译法，译名可能不如逐批翻译统一
+uv run wenyi-pdf translate paper.pdf paper.zh.pdf --model deepseek --jobs 8
 
 # 翻译：使用 Wenyi Desktop 存在系统凭据库里的 Key，关闭思考（仅 Linux 路径）
 uv run --extra desktop wenyi-pdf translate paper.pdf paper.zh.pdf --pages 1-10 --desktop deepseek

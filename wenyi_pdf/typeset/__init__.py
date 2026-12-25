@@ -3,7 +3,8 @@
 ``job.make_job`` describes the work as plain data; an engine never sees PDF pages or rules.
 It answers two questions. ``measure`` finds, for every unit, the largest size and pitch at
 which its text fits its frames. ``render`` prints all units, each at the size and pitch now
-given in ``unit["fixed"]``, and returns a PDF with one page per job page. Objects and links
+given in ``unit["fixed"]`` (a frame may have a ``pitch`` of its own), and returns a PDF with one
+page per job page. Objects and links
 are not printed: the engine leaves a link annotation with the token's ``tracer`` as its
 address over their place, and the writer puts the real thing there.
 
@@ -18,7 +19,12 @@ from typing import Any, Protocol
 
 class Typesetter(Protocol):
     def measure(self, job: dict[str, Any]) -> list[dict[str, Any]]:
-        """Return ``id``, ``size``, ``pitch`` and ``done`` (whether it fits) of every unit."""
+        """Return ``id``, ``size``, ``pitch`` and ``done`` (whether it fits) of every unit.
+
+        ``widest`` is the pitch at which a short text fills the place of the original. A unit
+        with ``tries``, a list of pitches, gets ``heights`` instead: for every frame, how high
+        its text is at its own pitch and at each of these.
+        """
         ...
 
     def render(self, job: dict[str, Any]) -> bytes: ...

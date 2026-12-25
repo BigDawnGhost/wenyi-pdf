@@ -18,6 +18,7 @@ class Report:
     not_printed: list[str] = field(default_factory=list)  # Formulas missing, or there twice.
     untouched_pages: dict[int, str] = field(default_factory=dict)
     stray_pixels: dict[int, int] = field(default_factory=dict)  # Changes where none belong.
+    problems: list[str] = field(default_factory=list)  # Steps that failed and were left out.
 
     def lines(self) -> list[str]:
         out = [f"{self.translated} paragraphs translated, {len(self.unchanged)} left unchanged"]
@@ -32,4 +33,7 @@ class Report:
         ):
             if value:
                 out.append(f"{title}: {value}")
+        if self.problems:
+            out.append(f"{len(self.problems)} steps failed and were left out:")
+            out += [f"  {problem}" for problem in self.problems]
         return out

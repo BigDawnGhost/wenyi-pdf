@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import statistics
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -12,9 +11,6 @@ from .geometry import Box, union
 from .glyphs import UNREADABLE, Font, Glyph, Stroke
 
 ROOT = "√"
-# Some fonts draw the bar of a root with a row of short pieces, which files call a ligature. The
-# sign itself may stand in the same word.
-_BAR = re.compile(r"^(.?)(?:ffi)+$")
 
 
 @dataclass(eq=False)
@@ -44,7 +40,15 @@ class Word:
     @property
     def hangs(self) -> bool:
         """A large sign such as a sum or a root, drawn down from its origin."""
-        return self.font.math and self.box.cy > self.y and self.box.height > 0.5 * self.size
+        return (
+            (self.font.math or self.is_large)
+            and self.box.cy > self.y
+            and self.box.height > 0.5 * self.size
+        )
+
+    @property
+    def is_large(self) -> bool:
+        return any(glyph.is_large for glyph in self.glyphs)
 
 
 @dataclass(eq=False)
@@ -84,6 +88,15 @@ def has_space(left: Word, right: Word) -> bool:
     return gap > 0.13 * max(left.size, right.size)
 
 
+def raised(word: Word, line: Line) -> int:
+    """1 for a superscript, -1 for a subscript, 0 for text on the baseline."""
+    if word.size > 0.85 * line.size:
+        return int(word.y < line.y - 0.2 * line.size and len(word.text) <= 6)
+    if word.y < line.y - 0.12 * line.size:
+        return 1
+    return -1 if word.y > line.y + 0.05 * line.size else 0
+
+
 def is_wide(text: str) -> bool:
     """Whether the character belongs to a script written without spaces."""
     return bool(text) and (
@@ -114,6 +127,7 @@ def words_of(glyphs: Iterable[Glyph]) -> list[Word]:
                 or not -0.5 * last.size < gap < 0.13 * last.size
                 or glyph.font != last.font
                 or glyph.color != last.color
+                or glyph.is_large != last.is_large
                 or (is_wide(glyph.text) and is_wide(last.text) and gap > 0.6 * last.size)
             ):
                 finish()
@@ -123,18 +137,22 @@ def words_of(glyphs: Iterable[Glyph]) -> list[Word]:
 
 
 def _with_roots(words: list[Word]) -> list[Word]:
-    """Make one word of the sign of a root and the pieces of its bar."""
-    bars = [word for word in words if word.font.math and _BAR.match(word.text)]
+    """Make one word of the sign of a root and the pieces of its bar.
+
+    Some fonts draw the bar with a row of short pieces, which files call letters such as "ffi".
+    """
+    bars = [word for word in words if sum(glyph.is_bar for glyph in word.glyphs) > 1]
     if not bars:
         return words
     used = {id(bar) for bar in bars}
     roots = []
     for bar in bars:
         glyphs = list(bar.glyphs)
-        for word in words if not _BAR.match(bar.text).group(1) else ():
+        whole = not all(glyph.is_bar for glyph in glyphs)  # The sign stands in the same word.
+        for word in words if not whole else ():
             if (
                 id(word) not in used
-                and word.font.math
+                and (word.font.math or word.is_large)
                 and len(word.glyphs) == 1
                 and abs(word.y - bar.y) < 0.05 * bar.size
                 and abs(word.box.x1 - bar.box.x0) < 0.15 * bar.size
@@ -242,7 +260,8 @@ def _join_raised(rows: list[list[Word]]) -> list[list[Word]]:
     for row in sorted(rows, key=len):
         if len(row) > 3 or any(len(word.text) > 6 for word in row):
             continue
-        signs = all(word.font.math for word in row)  # Large signs have a baseline of their own.
+        # Large signs have a baseline of their own.
+        signs = all(word.font.math or word.is_large for word in row)
         for other in kept:
             if len(other) <= len(row):
                 continue

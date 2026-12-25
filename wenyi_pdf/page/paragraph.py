@@ -9,7 +9,7 @@ import wenyi_core as wy
 
 from .blocks import Block, Look
 from .geometry import Box
-from .glyphs import Glyph
+from .glyphs import Glyph, Stroke
 
 
 @dataclass(eq=False)
@@ -23,6 +23,7 @@ class Object:
     y: float  # Baseline.
     size: float
     gap: float = 0.0  # Space before it, if a line may break there inside a formula.
+    strokes: list[Stroke] | None = None  # Its lines, if known; else they are looked for.
 
 
 @dataclass(eq=False)

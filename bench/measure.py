@@ -54,7 +54,7 @@ def _agrees(kind: str, role: str) -> bool:
     if kind == "cell":
         return role in ("cell", "number_cell")
     if kind in ("body", "footnote", "caption", "toc", "title"):
-        return role in TRANSLATED - {"header", "footer"} | {"reference", "number_cell"}
+        return role in TRANSLATED - {"header", "footer"} | {"reference", "number_cell", "authors"}
     return True
 
 

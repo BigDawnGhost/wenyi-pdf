@@ -8,8 +8,8 @@ wenyi_pdf/
   pdf/           read.py 读字形，write.py 切字和盖层
   layout/        版面模型（可换）
   rules/         规则（可改），一个主题一个文件
-  typeset/       排版引擎（可换）；job.py 把工作写成普通数据
-  translate/     调用 Wenyi 翻译；导出、读入人工译文；离线占位译文
+  typeset/       排版引擎（可换）；job.py 把工作写成普通数据，arrange.py 让相邻的段落和公式互相让位
+  translate/     调用 Wenyi 翻译；名单里的注号归位；导出、读入人工译文；离线占位译文
   output/        合成成品：公式、链接、书签、自检、报告、标注图
 bench/           用带标签的公开 PDF 打分；不随包安装
 tests/           行为测试，PDF 都是现场手写的
@@ -25,6 +25,24 @@ document ← 以上全部   cli ← document
 ```
 
 规则不知道用的是哪个版面模型，也不知道译文怎么排；引擎不知道有规则。`tests/test_boundaries.py` 检查这些方向。
+
+## 出错时怎么办
+
+用户的 PDF 什么样都有，总会有规则没想到的情况。原则是：**哪里出错就只退回哪里，其余照常翻完**，并在报告末尾逐条写明步骤、页码和出错的代码位置。
+
+| 出错的地方 | 退回到 |
+| --- | --- |
+| 单页里的一条规则 | 当它没有结论：文字仍是一段、照样翻译；拆不开的表格、图保留原样 |
+| 一条全文规则 | 重新整理各页，不用这条规则 |
+| 一页读不出、版面模型失败或写不回去 | 这一页保留原样；写到一半的不留 |
+| 一批翻译失败 | 逐段再试；仍然失败的段落保留原文，下次运行会再请求 |
+| 提取术语、注号归位失败 | 保留译文 |
+| 某一段让排版引擎出错 | 对半查找是哪一段，只保留它的原文 |
+| 书签、自检失败 | 文件照常写出 |
+
+只有这些情况整份停下，并说明原因：文件损坏或有密码、没有一页读得出、没有一段译得出。连续失败 3 批（并发更多时按并发数）后不再发请求，已有的译文仍会写出。
+
+做法在 `page/problems.py`：可能失败的步骤用 `problems.attempt(步骤, 函数, …, default=退路)` 调用。`document.read()` 建一个宽容的 `Problems`；直接调用规则、跑测试和打分时是严格的，错误照常抛出，不会被悄悄吞掉。`tests/test_failures.py` 让每一步依次出错，检查其余内容仍在。
 
 ## 换版面模型
 
@@ -44,15 +62,15 @@ document ← 以上全部   cli ← document
 
 `typeset/__init__.py` 的 `ENGINES` 登记名字，命令行用 `--typesetter` 选。现在只有 `typst`。引擎要实现两个方法：
 
-- `measure(job)`：为每个单元找出能放进框里的最大字号和行距，返回 `id`、`size`、`pitch`、`done`。
-- `render(job)`：按 `unit["fixed"]` 里定好的字号和行距排版，返回透明底的 PDF，每个作业页一页。
+- `measure(job)`：为每个单元找出能放进框里的最大字号和行距，返回 `id`、`size`、`pitch`、`done`，以及译文较短时能放宽到的行距 `widest`。单元带有 `tries`（几个行距）时，字号已经在 `fixed` 里，不返回 `widest`，改为返回 `heights`：每个框的文字在自己的行距和这几个行距下各有多高。
+- `render(job)`：按 `unit["fixed"]` 里定好的字号和行距排版，框自己带有 `pitch` 时以框的为准；返回透明底的 PDF，每个作业页一页。
 
 `job` 是普通字典，可以直接存成 JSON：
 
 | 字段 | 内容 |
 | --- | --- |
 | `pages[]` | `width`、`height`，单位磅 |
-| `units[].frames[]` | 可用的框：`page`、`x`、首行基线 `baseline`、`width`、`height`，以及原文占用的高度 `printed` |
+| `units[].frames[]` | 可用的框：`page`、`x`、首行基线 `baseline`、`width`、`height`，原文占用的高度 `printed`，放宽行距时可用到的高度 `own`，到下方第一样东西为止的高度 `reach`；`arrange.py` 会改 `baseline`、加上 `pitch` |
 | `units[].groups[]` | 展示公式隔开的各部分：`tokens`，以及用从第 `start` 个起的 `count` 个框 |
 | `tokens[]` | 文字（可带粗斜体、颜色、上下标、`tracer`）、公式占位（`object`、宽、高、基线以下深度）或空隙 `gap` |
 | 其他 | `size`、`pitch`、`least`（最小字号）、`align`、`indent`、字体名和颜色 |

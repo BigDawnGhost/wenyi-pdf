@@ -12,7 +12,8 @@ import wenyi_core as wy
 from ..page.blocks import Block, Look, PageLayout
 from ..page.geometry import Box, union
 from ..page.paragraph import Object, Paragraph
-from ..page.text import Line, Word, has_space, is_wide
+from ..page.problems import STRICT, Problems
+from ..page.text import Line, Word, has_space, is_wide, raised
 from .data import CODE
 from .formulas import OPERATOR
 from .roles import TRANSLATED
@@ -25,9 +26,9 @@ _RELATION = re.compile(r"[=<>≤≥≡≍≈≃≅∼∝∈⊂⊆→↦⇒⇔↪
 _SUM = re.compile(r"[+\-−±∓]$")
 
 
-def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
+def paragraphs_of(pages: Iterable[PageLayout], problems: Problems = STRICT) -> list[Paragraph]:
     pages = list(pages)
-    vocabulary = _vocabulary(pages)
+    vocabulary = problems.attempt("words of the document", _vocabulary, pages, default=Counter())
     found: list[Paragraph] = []
     heads: dict[tuple[str, str], Paragraph] = {}
     for page in pages:
@@ -38,7 +39,12 @@ def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
             while chain[-1].after is not None:
                 chain.append(chain[-1].after)
             name = f"{page.index + 1}.{index}"
-            text, objects, look, whole = _rich(chain, name, vocabulary)
+            rich = problems.attempt(
+                f"text {name}, left as it is", _rich, chain, name, vocabulary, default=None
+            )
+            if rich is None:
+                continue
+            text, objects, look, whole = rich
             if not _LETTER.search(text.text) or CODE.match(text.text):
                 continue
             if block.role in ("header", "footer"):
@@ -48,7 +54,7 @@ def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
                     continue
             group = "text" if block.table is None else f"table {page.index + 1}.{block.table}"
             unit = wy.Unit(text, {"page": page.index + 1}, id=name, group=group, role=block.role)
-            apart = _apart(chain)
+            apart = problems.attempt(f"bars of text {name}", _apart, chain, default=0.0)
             paragraph = Paragraph(unit, look, block.role, [chain], whole, objects, apart)
             found.append(paragraph)
             if block.role in ("header", "footer"):
@@ -215,28 +221,17 @@ def _style(word: Word, base: Look, page: int) -> dict[str, Any]:
     return style
 
 
-def _raised(word: Word, line: Line) -> int:
-    """1 for a superscript, -1 for a subscript, 0 for text on the baseline."""
-    if word.size > 0.85 * line.size:
-        return int(word.y < line.y - 0.2 * line.size and len(word.text) <= 6)
-    if word.y < line.y - 0.12 * line.size:
-        return 1
-    return -1 if word.y > line.y + 0.05 * line.size else 0
-
-
 def _add_word(pieces: list[Any], add: Any, word: Word, line: Line, style: dict[str, Any]) -> None:
-    raised = _raised(word, line)
+    lift = raised(word, line)
     before = pieces[-1][0] if pieces and pieces[-1][2] is None else ""
-    if raised == 1 and _NOTE.match(word.text) and _marks_note(before, word.text):
+    if lift == 1 and _NOTE.match(word.text) and _marks_note(before, word.text):
         if before.endswith(" "):
             pieces[-1] = (before[:-1], *pieces[-1][1:])
         pieces.append(("", {}, ({"note": word.text}, word.text, True)))
-    elif raised and all(
-        char in (_RAISED if raised > 0 else _LOWERED) for char in map(ord, word.text)
-    ):
-        add(word.text.translate(_RAISED if raised > 0 else _LOWERED), style)
-    elif raised and not re.fullmatch(r"st|nd|rd|th", word.text):
-        add(word.text, {**style, "raised": raised})
+    elif lift and all(char in (_RAISED if lift > 0 else _LOWERED) for char in map(ord, word.text)):
+        add(word.text.translate(_RAISED if lift > 0 else _LOWERED), style)
+    elif lift and not re.fullmatch(r"st|nd|rd|th", word.text):
+        add(word.text, {**style, "raised": lift})
     else:
         add(word.text, style)
 

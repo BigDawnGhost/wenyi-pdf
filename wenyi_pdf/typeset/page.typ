@@ -168,7 +168,7 @@
 
 // The unit without the white below the original.
 #let within(unit) = {
-  unit.frames = unit.frames.map(frame => frame + (height: calc.min(frame.height, frame.printed)))
+  unit.frames = unit.frames.map(frame => frame + (height: calc.min(frame.height, frame.own)))
   unit
 }
 
@@ -197,16 +197,39 @@
   (size: size, pitch: pitch, done: share(unit, size, pitch).done, unit: unit)
 }
 
+// The text of one frame as it is printed.
+#let set-frame(unit, index, size, pitch, part, last) = {
+  let (first, width) = (index == 0, unit.frames.at(index).width * 1pt)
+  let (tokens, short) = loosen(unit, size, pitch, width, part, first)
+  layout(unit, size, pitch, width, tokens, last: last or short, first: first)
+}
+
+// How high the text of every frame is at the pitch that was found, and at those to try.
+#let heights(unit, result) = {
+  let (parts, last) = share(result.unit, result.size, result.pitch)
+  range(unit.frames.len()).map(index => {
+    (result.pitch, ..unit.tries.map(pitch => pitch * 1pt)).map(pitch => {
+      if parts.at(index).len() == 0 { return 0 }
+      let body = set-frame(unit, index, result.size, pitch, parts.at(index), last.at(index))
+      measure(body, width: unit.frames.at(index).width * 1pt).height.pt()
+    })
+  })
+}
+
 #if data.measure {
   context for unit in data.units {
     let result = fit(unit)
-    let widest = widen(unit, result.size, result.pitch)
+    let more = if "tries" in unit {
+      (heights: heights(unit, result))
+    } else {
+      (widest: widen(unit, result.size, result.pitch).pt())
+    }
     [#metadata((
       id: unit.id,
       size: result.size.pt(),
       pitch: result.pitch.pt(),
-      widest: widest.pt(),
       done: result.done,
+      ..more,
     )) <fit>]
   }
 } else {
@@ -218,9 +241,9 @@
         let (parts, last) = share(result.unit, result.size, result.pitch)
         for (index, frame) in unit.frames.enumerate() {
           if frame.page != number or parts.at(index).len() == 0 { continue }
-          let (tokens, short) = loosen(unit, result.size, result.pitch, frame.width * 1pt, parts.at(index), index == 0)
+          let pitch = if "pitch" in frame { frame.pitch * 1pt } else { result.pitch }
           place(top + left, dx: frame.x * 1pt, dy: frame.baseline * 1pt - 0.88 * result.size,
-            layout(unit, result.size, result.pitch, frame.width * 1pt, tokens, last: last.at(index) or short, first: index == 0))
+            set-frame(unit, index, result.size, pitch, parts.at(index), last.at(index)))
         }
       }
     })

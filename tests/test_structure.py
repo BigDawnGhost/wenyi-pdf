@@ -159,3 +159,17 @@ def test_full_lines_show_where_a_paragraph_ends(tmp_path, lines):
     assert job["units"][1]["align"] == "justify"
     edge = below.box.x1 if lines > 3 else above.box.x1
     assert frame["x"] + frame["width"] == pytest.approx(edge, abs=0.1)
+
+
+@pytest.mark.parametrize(("gap", "white"), [(12, False), (30, True)])
+def test_wider_lines_come_no_nearer_to_what_follows_at_once(tmp_path, gap, white):
+    """The lower edge of the text is that of its longest letters, below the last baseline."""
+    lines = "(Some words that go on) Tj 0 -12 Td (and more of them) Tj"
+    content = f"BT /F1 10 Tf 50 350 Td {lines} 0 -{gap} Td (Something else) Tj ET"
+    regions = [region("text", (48, 41, 200, 65)), region("text", (48, 53 + gap, 200, 66 + gap), 1)]
+    pages = layout(write_pdf(tmp_path / "a.pdf", content), regions)
+    job, _ = make_job(pages, paragraphs_of(pages), "zh")
+    (place,) = job["units"][0]["frames"]
+    box = pages[0].blocks[0].box
+    lowest = place["baseline"] - 8.8 + place["own"]
+    assert lowest == pytest.approx(box.y1 if white else 62 + 1.2, abs=0.01) and box.y1 > 63.5

@@ -5,7 +5,7 @@ from __future__ import annotations
 # Roles a reader would name. Only "title" and "body" are prose to Wenyi.
 TRANSLATED = {"title", "body", "caption", "footnote", "note", "header", "footer", "cell"}
 TRANSLATED |= {"toc", "unknown"}
-KEPT = {"page_number", "formula", "code", "reference", "figure_text", "number_cell"}
+KEPT = {"page_number", "formula", "code", "reference", "figure_text", "number_cell", "authors"}
 ROLES = {
     "text": "body",
     "abstract": "body",

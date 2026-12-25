@@ -19,8 +19,16 @@ For one page, ``page.structure_page`` applies them in this order:
 ``units`` writes the paragraphs as rich text for Wenyi. ``roles`` lists what text can be.
 """
 
-from .document import DOCUMENT_RULES, correct
+from .authors import names_of
+from .document import DOCUMENT_RULES, RuleFailed, correct
 from .page import structure_page
 from .units import paragraphs_of
 
-__all__ = ["DOCUMENT_RULES", "correct", "paragraphs_of", "structure_page"]
+__all__ = [
+    "DOCUMENT_RULES",
+    "RuleFailed",
+    "correct",
+    "names_of",
+    "paragraphs_of",
+    "structure_page",
+]

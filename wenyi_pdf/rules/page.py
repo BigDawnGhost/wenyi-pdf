@@ -1,11 +1,17 @@
-"""Decide what every piece of text on one page is."""
+"""Decide what every piece of text on one page is.
+
+Every rule here has an answer that does no harm, for when it fails on a page nobody thought of:
+the text stays one paragraph, the number stays in it, the table stays as it is.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from ..page.blocks import Block, PageLayout
 from ..page.glyphs import Page
+from ..page.problems import STRICT, Problems
 from ..page.regions import Region
 from ..page.text import Line, lines_of, words_of
 from .assign import assign, gather, insert, share
@@ -13,17 +19,25 @@ from .contents import entries_of
 from .data import is_data
 from .formulas import mark_formulas
 from .lists import name_bullets, without_marker
-from .marks import find_bars, mark_words
+from .marks import find_bars, find_small_signs, mark_words
 from .paragraphs import split_paragraphs
 from .roles import FIGURES, ROLES
 from .tables import cells_of
 from .terms import split_term
 
 
-def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
+def structure_page(
+    page: Page, regions: Sequence[Region], problems: Problems = STRICT
+) -> PageLayout:
+    def attempt(rule: Callable[..., Any], *args: Any, default: Any = None) -> Any:
+        return problems.attempt(
+            f"page {page.index + 1}, {rule.__name__.strip('_')}", rule, *args, default=default
+        )
+
     words = words_of(page.glyphs)
     mark_words(words, page, regions)
-    words += find_bars(words, page, regions)
+    attempt(find_small_signs, words, page)
+    words += attempt(find_bars, words, page, regions, default=[])
     tables = [region for region in regions if region.label == "table"]
     figures = [region for region in regions if region.label in FIGURES]
     texts = [
@@ -34,47 +48,54 @@ def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
     members, loose = assign(words, texts, tables, figures)
     ordered: list[tuple[float, Block]] = []
     lines_in = {id(region): lines_of(members[id(region)]) for region in texts}
-    name_bullets([line for lines in lines_in.values() for line in lines])
+    attempt(name_bullets, [line for lines in lines_in.values() for line in lines])
     for region in texts:
         role = ROLES[region.label]
         lines = lines_in[id(region)]
-        if role == "body" and (terms := split_term(lines, page)):
+        if role == "body" and (terms := attempt(split_term, lines, page)):
             for index, part in enumerate(terms):
-                block = _block("cell", part, page.index, region.label)
+                block = _block("cell", part, page.index, region.label, attempt)
                 block.reasons.append("body → cell: a term and its definition")
                 ordered.append((region.order + index / 1000, block))
             continue
-        if role == "toc":
-            for index, (entry, part) in enumerate(entries_of(lines)):
-                block = _block("toc" if entry else "page_number", part, page.index, region.label)
+        if role == "toc" and (entries := attempt(entries_of, lines)) is not None:
+            for index, (entry, part) in enumerate(entries):
+                name = "toc" if entry else "page_number"
+                block = _block(name, part, page.index, region.label, attempt)
                 block.room = region.box if entry else None
                 ordered.append((region.order + index / 1000, block))
             continue
-        parts = split_paragraphs(lines, prose=role not in ("title", "header", "footer"))
-        if role in ("formula", "code", "figure_text"):
-            parts = [lines] if lines else []
+        parts = [lines] if lines else []
+        if role not in ("formula", "code", "figure_text"):
+            prose = role not in ("title", "header", "footer")
+            parts = attempt(split_paragraphs, lines, prose, default=parts)
         for index, part in enumerate(parts):
-            block = _block(role, part, page.index, region.label)
-            if role == "body" and is_data(block.text):
+            block = _block(role, part, page.index, region.label, attempt)
+            if role == "body" and attempt(is_data, block.text, default=False):
                 block.become("code", "digits and codes without words")
             ordered.append((region.order + index / 1000, block))
     for number, region in enumerate(tables):
-        for index, cell in enumerate(cells_of(region.box, members[id(region)], page.long_strokes)):
-            kept = cell.is_number or is_data(" ".join(line.text for line in cell.lines))
-            paragraphs = [cell.lines] if kept else split_paragraphs(cell.lines)
+        cells = attempt(cells_of, region.box, members[id(region)], page.long_strokes, default=[])
+        for index, cell in enumerate(cells):
+            text = " ".join(line.text for line in cell.lines)
+            kept = cell.is_number or attempt(is_data, text, default=False)
+            paragraphs = [cell.lines]
+            if not kept:
+                paragraphs = attempt(split_paragraphs, cell.lines, default=paragraphs)
             for part, lines in enumerate(paragraphs):
-                block = _block("number_cell" if kept else "cell", lines, page.index, "table")
+                name = "number_cell" if kept else "cell"
+                block = _block(name, lines, page.index, "table", attempt)
                 block.room = cell.room
                 block.table, block.row, block.column = number, cell.row, cell.column
                 ordered.append((region.order + index / 1000 + part / 100000, block))
     for region in figures:
-        for index, lines in enumerate(gather(members[id(region)])):
-            block = _block("figure_text", lines, page.index, region.label)
+        for index, lines in enumerate(attempt(gather, members[id(region)], default=[])):
+            block = _block("figure_text", lines, page.index, region.label, attempt)
             ordered.append((region.order + index / 1000, block))
     ordered.sort(key=lambda item: item[0])
     blocks = [block for _, block in ordered]
-    for lines in gather(loose):
-        block = _block("unknown", lines, page.index, "")
+    for lines in attempt(gather, loose, default=[]):
+        block = _block("unknown", lines, page.index, "", attempt)
         if sum(len(w.glyphs) for w in block.words if w.formula) > 0.5 * len(block.text):
             block.become("formula", "mostly mathematics, outside every region")
         insert(blocks, block)
@@ -88,13 +109,17 @@ def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
         strokes=page.long_strokes,
         links=page.links,
         glyphs=page.glyphs,
+        short_strokes=page.short_strokes,
+        drawings=page.drawings,
     )
 
 
-def _block(role: str, lines: list[Line], page: int, label: str) -> Block:
+def _block(
+    role: str, lines: list[Line], page: int, label: str, attempt: Callable[..., Any]
+) -> Block:
     marker = None
     if role in ("body", "footnote", "note", "cell", "unknown"):
-        marker, lines = without_marker(lines, note=role == "footnote")
+        marker, lines = attempt(without_marker, lines, role == "footnote", default=(None, lines))
     if role not in ("formula", "code", "figure_text", "page_number"):
-        lines = mark_formulas(lines)
+        lines = attempt(mark_formulas, lines, default=lines)
     return Block(role, lines, page, label, marker=marker)

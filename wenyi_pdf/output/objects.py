@@ -43,6 +43,10 @@ def bars_of(page: Page, glyphs: list[Glyph], size: float) -> list[Stroke]:
     ]
 
 
+def strokes_of(page: Page, item: Object) -> list[Stroke]:
+    return bars_of(page, item.glyphs, item.size) if item.strokes is None else item.strokes
+
+
 @dataclass
 class Form:
     """An object cut out of its page, ready to be printed anywhere."""
@@ -56,7 +60,7 @@ class Form:
 def cut_out(pdf: pikepdf.Pdf, target: pikepdf.Page, page: Page, objects: dict[str, Form]) -> None:
     """Make a form of every object, whose place on the page is still that of the original."""
     forms = list(objects.values())
-    groups = [(form.item.glyphs, bars_of(page, form.item.glyphs, form.item.size)) for form in forms]
+    groups = [(form.item.glyphs, strokes_of(page, form.item)) for form in forms]
     back = inverse(page.matrix)
     for form, (data, resources) in zip(forms, isolate(pdf, target, page, groups)):
         ink = _ink(form.item)
