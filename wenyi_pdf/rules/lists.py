@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from ..page.text import Line, Word
 
-BULLET = re.compile(r"^[•●○▪■□◦‣⁃∙·*†‡§\-–—\uf000-\uf0ff]+$|^o$")
+BULLET = re.compile(r"^[•●○▪■□◦‣⁃∙·*†‡§\-–—\uf000-\uf0ff]+$")
 NUMBERING = re.compile(
     r"^(?:\(?(?:\d{1,3}|[a-zA-Z]|[ivxlIVXL]{1,5})[.)]|(?:\d{1,2}|[A-Z])(?:\.\d{1,2})+\.?)$"
 )
@@ -35,6 +35,13 @@ def name_bullets(lines: Sequence[Line]) -> None:
                 word.text, word.formula = "•", False
 
 
+def is_bullet(word: Word, line: Line) -> bool:
+    """Word prints one of its bullets as an "o" of Courier New. In Spanish "o" is a word."""
+    if word.text == "o":
+        return all(other.font != word.font for other in line.words if other is not word)
+    return bool(BULLET.match(word.text))
+
+
 def marker_of(line: Line) -> Word | None:
     """The bullet or number a list item starts with."""
     if len(line.words) < 2:
@@ -43,7 +50,7 @@ def marker_of(line: Line) -> Word | None:
     gap = second.box.x0 - first.box.x1
     if first.link is not None and first.link != second.link:
         return None  # "(6)" that leads to an equation is part of the sentence.
-    if BULLET.match(first.text) and gap > 0.2 * first.size:
+    if is_bullet(first, line) and gap > 0.2 * first.size:
         return first
     if NUMBERING.match(first.text) and gap > 0.45 * first.size:
         return first

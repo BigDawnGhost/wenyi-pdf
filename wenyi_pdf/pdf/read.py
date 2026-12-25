@@ -33,6 +33,8 @@ from ..rules.fonts import describe, spelled
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
+THICKEST = 3  # In points: a line of a table may be thicker than two, a coloured bar is an area.
+
 
 class _Fonts(PDFResourceManager):
     """Reads what pdfminer leaves aside: the encoding inside a compact font program, and the
@@ -245,7 +247,7 @@ class _Device(PDFTextDevice):
         """Some programs draw the bar of a fraction as an image of one pixel."""
         index = self.next_paint()
         box = self._picture()
-        if min(box[2] - box[0], box[3] - box[1]) <= 2 and _is_solid(image):
+        if min(box[2] - box[0], box[3] - box[1]) <= THICKEST and _is_solid(image):
             self.strokes.append((box, tuple(self.path), index, True))
         else:
             self.drawings.append(box)
@@ -280,7 +282,7 @@ class _Device(PDFTextDevice):
         found: list[tuple[float, float, float, float]] = []
         for shape in shapes:
             box = _around(shape)
-            if len(shape) >= 4 and min(box[2] - box[0], box[3] - box[1]) <= 2:
+            if len(shape) >= 4 and min(box[2] - box[0], box[3] - box[1]) <= THICKEST:
                 found.append(box)  # A bar drawn as a thin rectangle, filled or outlined.
         alone = not bends and len(shapes) == 1
         if stroke and not found:
@@ -519,7 +521,7 @@ def _strokes(device: _Device, height: float) -> tuple[list[Stroke], list[Box]]:
         horizontal = box.width > box.height
         thin, long = sorted((box.width, box.height))
         key = (horizontal, *(round(value) for value in box))
-        if thin > 2 or long <= max(4 * thin, 2) or key in seen:
+        if thin > THICKEST or long <= max(4 * thin, 2) or key in seen:
             others.append(box)
             continue
         seen.add(key)

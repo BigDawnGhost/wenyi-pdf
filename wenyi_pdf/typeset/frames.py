@@ -93,6 +93,10 @@ def _walls(block: Block, page: PageLayout) -> tuple[float, float] | None:
     return max(left, default=table.x0), min(right, default=table.x1)
 
 
+def _collide(one: Box, other: Box) -> bool:
+    return one.x_overlap(other) > 1 and one.y_overlap(other) > 0.5 * min(one.height, other.height)
+
+
 def _spread(values: list[float]) -> float:
     return max(values) - min(values)
 
@@ -140,6 +144,10 @@ def frame_of(
         start = column[0] if column else 18.0
         free = [o.x1 + 0.4 * size for o in obstacles if o.x1 <= x0 + 0.5 and o.y_overlap(level) > 1]
         x0, right = min(x0, max([start, *free])), x1
+    elif block.table is not None:
+        # Where two cells touch, a line of one may have taken in words of the other.
+        cells = [other.box for other in page.blocks if other.table == block.table]
+        right = min([right, *(o.x0 for o in cells if o.x0 > x0 + size and _collide(o, box))])
     span = Box(x0, 0, right, 1)
     foot = max([other.box.y1 for other in page.blocks if other.role != "page_number"], default=0)
     clear = block.room.y1 if block.room is not None else min(max(foot, box.y1), page.height)

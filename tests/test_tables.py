@@ -7,7 +7,8 @@ from pages import region, write_pdf
 from pdfminer.fontmetrics import FONT_METRICS
 
 from wenyi_pdf.pdf.read import read_pages
-from wenyi_pdf.rules import structure_page
+from wenyi_pdf.rules import correct, paragraphs_of, structure_page
+from wenyi_pdf.typeset.job import make_job
 
 WIDTHS = FONT_METRICS["Times-Roman"][1]
 
@@ -64,3 +65,20 @@ def test_figures_part_the_rows_between_two_lines(tmp_path, figures, rows):
     if rows == 4:
         assert found[1, 1] == "Resolving issues in programs, and moving them elsewhere"
         assert (found[1, 0], found[2, 0], found[2, 2]) == ("Coding", "Finance", "6")
+
+
+@pytest.mark.parametrize(("letters", "width"), [(10, 50), (4, 46)])
+def test_a_line_that_touches_the_next_cell_does_not_lead_the_translation_there(
+    tmp_path, letters, width
+):
+    """Without white between them, "nnnnnnnnnn" and "more of" are read as one line."""
+    rows = [(350, "Alpha", "One"), (320, "Beta", "Two and"), (308, "n" * letters, "more of")]
+    content = "50 340 200 0.5 re f 50 285 200 0.5 re f "
+    for y, left, right in [*rows, (296, "end", "it")]:
+        content += at(50, y, left) + at(100, y, right)
+    page = next(read_pages(write_pdf(tmp_path / "a.pdf", content)))
+    pages = correct([structure_page(page, [region("table", (45, 35, 260, 120))])])
+    units = make_job(pages, paragraphs_of(pages), "zh")[0]["units"]
+    frames = [frame for unit in units for frame in unit["frames"]]
+    assert {frame["width"] for frame in frames if frame["x"] == 50} == {46, width}
+    assert min(frame["width"] for frame in frames if frame["x"] == 100) > 100

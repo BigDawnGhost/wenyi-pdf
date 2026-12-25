@@ -434,18 +434,6 @@ def test_a_flat_sign_over_a_letter_makes_it_a_variable(left, above, variable):
     assert letter.formula is variable
 
 
-@pytest.mark.parametrize(
-    ("before", "gap", "formula"),
-    [("i-", 0, False), ("n", 0, False), ("=", 3, True), ("the", 3, True)],
-)
-def test_an_ending_such_as_rd_is_text_only_after_a_number_or_letter(before, gap, formula):
-    first = word(before, 50)
-    words = [first, word("rd", first.box.x1 + gap)]
-    page = Page(0, 400, 400, (1, 0, 0, 1, 0, 0), [], [], [])
-    mark_words(words, page, [region("inline_formula", (40, 80, 90, 110))])
-    assert words[1].formula is formula
-
-
 @pytest.mark.parametrize(("opened", "taken"), [("a(1+", ["w+G", ")"]), ("a+1+", ["w+G"])])
 def test_a_bracket_closes_what_the_line_above_opened(opened, taken):
     first = Line([word("gives", 50), word(opened, 80, font=MATH)])

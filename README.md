@@ -58,6 +58,6 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-`bench/` 用带标签的公开 PDF 给规则打分，也给原版 BabelDOC 打分，用法见 [docs/measurement.md](docs/measurement.md)。
+`bench/` 用带标签的公开 PDF 和 LaTeX 论文给规则打分，也给原版 BabelDOC 打分，用法见 [docs/measurement.md](docs/measurement.md)。
 
 许可证：GPL-3.0-only。

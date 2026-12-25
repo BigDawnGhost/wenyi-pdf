@@ -1,8 +1,8 @@
 """score.py [--without RULE] DOCUMENT...: how much of the tagged structure is found.
 
-"development" and "sealed" stand for all documents of a set. The regions of the layout models and
-the paragraphs of BabelDOC must be there already; what is missing is left out. ``--without`` leaves
-out a document rule, to see what it is worth.
+"development", "sealed", "review" and "control" stand for all documents of a set. The regions of the
+layout models and the paragraphs of BabelDOC must be there already; what is missing is left out.
+``--without`` leaves out a rule, to see what it is worth; ``ablate.py`` does so for all of them.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from regions import load_regions
 from tags import read_tags
 
 from wenyi_pdf.pdf.read import read_pages
-from wenyi_pdf.rules import DOCUMENT_RULES, correct, structure_page
+from wenyi_pdf.rules import RULES, correct, structure_page
 
 MODELS = ("yolo", "heron", "v2", "v3", "v4")
 PROSE = ("body", "footnote", "caption", "toc")
@@ -35,7 +35,7 @@ def scores_of(name: str, without: list[str]) -> dict[Key, Score]:
     for model in MODELS:
         if (file := WORK / "regions" / f"{model}-{name}.json").exists():
             regions = load_regions(file)
-            found = [structure_page(page, regions[page.index]) for page in read]
+            found = [structure_page(page, regions[page.index], without=without) for page in read]
             systems[model] = correct(found, without)
     return {
         (system, name, page.index): score_page(page, tags.get(page.index, []))
@@ -75,7 +75,7 @@ def interval(scores: dict[Key, Score], system: str, other: str) -> np.ndarray:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("documents", nargs="*", default=["development"])
-    parser.add_argument("--without", action="append", default=[], choices=DOCUMENT_RULES)
+    parser.add_argument("--without", action="append", default=[], choices=RULES)
     options = parser.parse_args()
     chosen = names(options.documents)
     scores: dict[Key, Score] = {}

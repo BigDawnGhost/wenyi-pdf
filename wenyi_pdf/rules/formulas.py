@@ -8,14 +8,15 @@ after it belongs to the sentence.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from itertools import takewhile
 
-from ..page.text import Line, Word
+from ..page.text import Line, Word, framed
 from .marks import ACCENTS
 
 _STOP = re.compile(r"^[,.;:!?，。；：、]$")
 _RELATION = re.compile(r"^[)\]|]*[=<>≤≥≠≈≃≅∼≡∈]")
-_CLOSING = re.compile(r"^[)\]}⟩.,;]+$")
+_CLOSING = re.compile(r"^[)\]}.,;]+$")  # A sentence has no "⟩" to close.
 OPERATOR = re.compile(r"[=<>≤≥≠≈≃≅∼≡∝∈∉∋⊂⊃⊆⊇∪∩∖+−±∓×·∘∗⊗⊕∧∨¬→←↔↦⇒⇔↪↓↑∣|/∂∇√∞∑∏∫⌊⌋⌈⌉⟨⟩{}]")
 _QUOTE = re.compile(r"^[“”„\"‘«»]+$")
 _PLAIN = re.compile(r"^[\d.,()\[\]{}|/=+\-−–×·<>≤≥≡∈∼'′!*:]+$")
@@ -24,6 +25,7 @@ _NAME = re.compile(
     r"liminf|limsup|ln|log|max|min|mod|ord|Pr|rank|rk|sgn|sin|sinh|sup|tan|tanh|tr|vol|"
     r"Aut|End|Ext|Gal|GL|Hom|Im|Ind|Re|Res|SL|SO|Sp|Spec|SU|Sym|Tr)[\d()\[\]|]*$"
 )
+_CITED = re.compile(r"^\[\d+(?:[,–-]\d+)*\][.,;]?$")
 _NOTE = re.compile(r"^(?:\d{1,3}(?:[,–-]\d{1,3})*|[*†‡§¶]+)$")
 
 
@@ -56,16 +58,16 @@ def _mark(line: Line, depth: int = 0) -> Line:
     while changed:
         changed = False
         for index, word in enumerate(words):
-            if word.formula or _STOP.match(word.text):
-                continue
             left = words[index - 1] if index else None
             right = words[index + 1] if index + 1 < len(words) else None
+            if word.formula or (_STOP.match(word.text) and not _is_point(word, left, right)):
+                continue
             if _joins(word, left, right, line):
                 word.formula = changed = True
-    _close_brackets(words)
+        changed |= _close_brackets(words)
     words = _without_ends(words, depth)
-    _bind_stops(words, line)
     _free_words(words, line)
+    _bind_stops(words, line)
     return Line(words)
 
 
@@ -127,8 +129,12 @@ def _find_indices(line: Line) -> None:
             letter.formula = below.formula = True
 
 
-def _close_brackets(words: list[Word]) -> None:
-    """A formula that opens a bracket goes on until it is closed, if no real word comes between."""
+def _close_brackets(words: list[Word]) -> bool:
+    """A formula that opens a bracket goes on until it is closed, if no real word comes between.
+
+    Return whether that made any formula longer.
+    """
+    before = sum(word.formula for word in words)
     for start, word in enumerate(words):
         if not word.formula or not (depth := _open(word.text)):
             continue
@@ -141,6 +147,7 @@ def _close_brackets(words: list[Word]) -> None:
                 for inner in words[start : end + 1]:
                     inner.formula = True
                 break
+    return sum(word.formula for word in words) > before
 
 
 def _depth(text: str) -> int:
@@ -156,7 +163,10 @@ def _open(text: str) -> int:
 
 
 def _bind_stops(words: list[Word], line: Line) -> None:
-    """A comma belongs to the formula inside brackets, and where no word space follows it."""
+    """A comma belongs to the formula inside brackets, and where no word space follows it.
+
+    So does one between two parts of what the layout model takes for one formula.
+    """
     start = 0
     while start < len(words):
         end = start
@@ -173,7 +183,10 @@ def _bind_stops(words: list[Word], line: Line) -> None:
                 right.box.x0 - left.box.x1 < 0.22 * line.size
                 for left, right in zip(words[start:end], words[start + 1 : end + 1])
             )
-            if inside or tight:
+            listed = framed(words[start - 1], words[end]) and all(
+                word.text in ",:;" for word in words[start:end]
+            )
+            if inside or tight or listed:
                 for word in words[start:end]:
                     word.formula = True
         start = max(end, start + 1)
@@ -195,11 +208,29 @@ def _free_words(words: list[Word], line: Line) -> None:
 
 def _is_prose(word: Word, line: Line) -> bool:
     level = word.size > 0.85 * line.size and abs(word.y - line.y) < 0.05 * line.size
-    if not level or word.font.math or not word.text.isalpha() or word.text == "mod":
+    if not level or word.font.math or not word.text.isalpha():
+        return False
+    if _NAME.match(word.text):
         return False
     if word.text[-1] in ACCENTS:  # Python counts the sign over "û" among the letters.
         return False
     return len(word.text) > 1 or word.text in "aAI"
+
+
+def _is_variable(word: Word, line: Line) -> bool:
+    """A single letter that is slanted, or in a font no word of the line is set in."""
+    if len(word.text) != 1 or not word.text.isalpha():
+        return False
+    return word.font.italic or not any(
+        other.font == word.font and re.search(r"[^\W\d_]{3}", other.text) for other in line.words
+    )
+
+
+def _is_point(word: Word, left: Word | None, right: Word | None) -> bool:
+    """Whether this is the point in "0.5" or the comma in "x,y": no stop of a sentence is so tight."""
+    if left is None or right is None or not (left.formula and right.text[0].isalnum()):
+        return False
+    return max(word.box.x0 - left.box.x1, right.box.x0 - word.box.x1) < 0.12 * word.size
 
 
 def _joins(word: Word, left: Word | None, right: Word | None, line: Line) -> bool:
@@ -207,19 +238,23 @@ def _joins(word: Word, left: Word | None, right: Word | None, line: Line) -> boo
     after = right is not None and right.formula and right.box.x0 - word.box.x1 < 0.8 * line.size
     if not before and not after:
         return False
+    if before and _CITED.match(word.text):
+        return False
     if word.bar is not None:
         return False  # It keeps clear of both sides: no "|x|".
+    if _STOP.match(word.text):
+        return True
     touches = (before and word.box.x0 - left.box.x1 < 0.12 * line.size) or (
         after and right.box.x0 - word.box.x1 < 0.12 * line.size
     )
     raised = word.size < 0.85 * line.size and abs(word.y - line.y) > 0.05 * line.size
     if after and word.text.isalpha() and _lowered(right, word):
         return True  # What a lowered formula hangs on is its other half: "rd" with an E.
-    if len(word.text) == 1 and word.text.isalpha() and word.font.italic:
+    if _is_variable(word, line):
+        if touches:
+            return True
         if (before and OPERATOR.search(left.text[-1:])) or (after and OPERATOR.match(right.text)):
             return True  # The other side of "m >".
-        if after and right.text[0] == "(" and right.box.x0 - word.box.x1 < 0.12 * line.size:
-            return True  # The name of a function.
     if raised and word.y > line.y and (before or after):
         return True  # An index; the numbers of notes are never below the line.
     if raised and touches and len(word.text) <= 6:
@@ -258,7 +293,7 @@ def _without_stop(word: Word) -> list[Word]:
         return [word]
     if word.glyphs[-1].font.math and word.text[-1] not in ",.;":
         return [word]  # In a mathematical font "!" is a factorial, if not an arrow.
-    stop = Word(word.glyphs[-1:], False, word.underline, word.link)
+    stop = replace(word, glyphs=word.glyphs[-1:], formula=False)
     if len(word.glyphs) == 1:
         return [stop]
-    return [Word(word.glyphs[:-1], True, word.underline, word.link), stop]
+    return [replace(word, glyphs=word.glyphs[:-1]), stop]

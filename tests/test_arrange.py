@@ -82,7 +82,7 @@ def test_items_with_white_between_them_stay(tmp_path):
     ("bullets", "place"),
     [
         ("".join(BULLETS), 65),
-        ("".join(BULLETS).replace("\xb7", "o"), 65),
+        ("".join(BULLETS).replace("\xb7", "o").replace("/F1", "/F3"), 65),
         (BULLETS[0], 74),  # Paragraphs without a bullet stay beside those of the original.
         ("".join(BULLETS).replace("\xb7", "1.").replace("Tf 50", "Tf 48"), 74),
     ],

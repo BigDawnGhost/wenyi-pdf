@@ -16,6 +16,7 @@ class Report:
     lost: dict[str, list[str]] = field(default_factory=dict)  # Styles, links, objects unplaced.
     missing: dict[str, str] = field(default_factory=dict)  # Characters no font has.
     not_printed: list[str] = field(default_factory=list)  # Formulas missing, or there twice.
+    torn: list[str] = field(default_factory=list)  # Texts with only a part of a formula.
     untouched_pages: dict[int, str] = field(default_factory=dict)
     stray_pixels: dict[int, int] = field(default_factory=dict)  # Changes where none belong.
     problems: list[str] = field(default_factory=list)  # Steps that failed and were left out.
@@ -28,6 +29,7 @@ class Report:
             ("styles or objects without a place", self.lost),
             ("characters missing in the fonts", self.missing),
             ("formulas missing, or there twice", self.not_printed),
+            ("texts that may hold only a part of a formula", self.torn),
             ("pages left alone", self.untouched_pages),
             ("changed pixels outside the text", self.stray_pixels),
         ):

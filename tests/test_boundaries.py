@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from wenyi_pdf.rules import DOCUMENT_RULES
+from wenyi_pdf.rules import RULES
 
 ROOT = Path(__file__).parents[1]
 PACKAGE = ROOT / "wenyi_pdf"
@@ -53,6 +53,6 @@ def test_every_folder_of_the_package_is_a_known_layer():
     assert folders == set(ALLOWED)
 
 
-def test_every_document_rule_is_explained():
+def test_every_rule_with_a_name_is_explained():
     text = (ROOT / "docs" / "rules.md").read_text(encoding="utf-8")
-    assert not [name for name in DOCUMENT_RULES if f"`{name}`" not in text]
+    assert not [name for name in RULES if f"`{name}`" not in text]

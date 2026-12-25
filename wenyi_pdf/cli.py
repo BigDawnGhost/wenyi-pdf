@@ -24,7 +24,7 @@ def main() -> None:
     reading.add_argument("--pages", help="such as 1-3,7")
     reading.add_argument("--layout", choices=layout.ENGINES, default=layout.DEFAULT)
     reading.add_argument(
-        "--without", action="append", default=[], metavar="RULE", help="leave out a document rule"
+        "--without", action="append", default=[], metavar="RULE", help="leave out a rule"
     )
 
     show = commands.add_parser(

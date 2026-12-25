@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..page.glyphs import Page
-from ..page.text import Line
+from ..page.text import Line, framed
 from .lists import marker_of
 
 
@@ -12,7 +12,7 @@ def split_term(lines: list[Line], page: Page) -> list[list[Line]] | None:
     if not lines or marker_of(lines[0]) is not None:
         return None
     for index, (left, right) in enumerate(zip(lines[0].words, lines[0].words[1:]), 1):
-        if right.box.x0 - left.box.x1 > 1.1 * lines[0].size:
+        if right.box.x0 - left.box.x1 > 1.1 * lines[0].size and not framed(left, right):
             stop = right.box.x0
             break
     else:

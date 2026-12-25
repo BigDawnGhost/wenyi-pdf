@@ -56,6 +56,9 @@ def marked(*parts: tuple[str, Font, bool, float]) -> list[str]:
         ([("rank", TEXT, False, 0), ("k", MATH, True, WORD)], ["k"]),
         # Digits and signs of the text font join the formula they continue.
         ([("q", MATH, True, 0), ("=", TEXT, False, 2.8), ("1", TEXT, False, 2.8)], ["q=1"]),
+        # The bracket after "x" is the sentence's, the one that closes a ket cannot be.
+        ([("(for", TEXT, False, 0), ("x", MATH, True, WORD), (")", MATH, True, 0)], ["x"]),
+        ([("|", MATH, True, 0), ("10", TEXT, True, 0), ("⟩", MATH, True, 0)], ["|10⟩"]),
         ([("a", MATH, True, 0), ("mod", TEXT, False, WORD), ("8", TEXT, False, WORD)], ["amod8"]),
     ],
 )

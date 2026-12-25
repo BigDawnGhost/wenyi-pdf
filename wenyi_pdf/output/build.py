@@ -23,7 +23,7 @@ from ..typeset import DEFAULT, Typesetter
 from ..typeset.fonts import missing_characters
 from ..typeset.job import Typeset, typeset
 from ..typeset.tokens import TRACER
-from .check import compare
+from .check import compare, torn_formulas
 from .links import relink
 from .objects import Form, bars_of, cut_out, print_object, strokes_of
 from .outline import translate_outline
@@ -76,6 +76,9 @@ def build(
         for form in forms
         if form.item.id in copies and len(form.printed) != copies[form.item.id]
     ]
+    report.torn = problems.attempt(
+        "looking for torn formulas", torn_formulas, layouts, chosen, default=[]
+    )
     problems.attempt(
         "comparing the pages",
         compare,

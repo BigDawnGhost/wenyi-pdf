@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 
 from ..page.blocks import Block
@@ -55,7 +55,25 @@ def assign(
                     own.append(word)
                     loose.remove(word)
                     changed = True
+    _whole_formulas(texts, members, loose)
     return members, loose
+
+
+def _whole_formulas(texts: list[Region], members: dict[int, list[Word]], loose: list[Word]) -> None:
+    """An index may hang out of the region its formula is in, or reach into the next one."""
+    parts: dict[int, Counter[int]] = defaultdict(Counter)
+    for region in texts:
+        for word in members[id(region)]:
+            if word.frame is not None:
+                parts[word.frame][id(region)] += len(word.glyphs)
+    homes = {frame: count.most_common(1)[0][0] for frame, count in parts.items()}
+    others = [members[id(region)] for region in texts]
+    for own in [loose, *others]:
+        for word in list(own):
+            home = members[homes[word.frame]] if word.frame in homes else own
+            if home is not own:
+                own.remove(word)
+                home.append(word)
 
 
 def _next_lines(

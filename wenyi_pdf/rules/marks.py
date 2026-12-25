@@ -152,18 +152,14 @@ def _underlines(page: Page) -> list[tuple[Stroke, ...]]:
 def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None:
     formulas = [region.box for region in regions if region.label == "inline_formula"]
     lines = _underlines(page)
-    for before, word in zip([None, *words], words):
+    for word in words:
         x, y = word.box.cx, word.box.cy
         word.formula = (
-            word.unreadable
-            or word.font.math
-            or word.is_large
-            or bool(_VARIABLE.search(word.text))
-            or any(box.contains(x, y) for box in formulas)
+            word.unreadable or word.font.math or word.is_large or bool(_VARIABLE.search(word.text))
         )
-        if re.fullmatch(r"st|nd|rd|th", word.text) and before is not None:
-            if word.box.x0 - before.box.x1 < 0.2 * word.size and re.search(r"[\w)-]$", before.text):
-                word.formula = False  # "i-th" is to be translated; only the variable is an object.
+        for number, box in enumerate(formulas):
+            if box.contains(x, y):
+                word.formula, word.frame = True, number
         for link in page.links:
             if link.box.contains(x, y):
                 word.link = link.annotation

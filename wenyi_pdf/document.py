@@ -24,7 +24,7 @@ from .page.paragraph import Paragraph
 from .page.problems import Problems, Unusable
 from .page.regions import Region
 from .pdf.read import read_pages
-from .rules import RuleFailed, correct, names_of, paragraphs_of, structure_page
+from .rules import RuleFailed, check_names, correct, names_of, paragraphs_of, structure_page
 
 
 @dataclass
@@ -88,11 +88,12 @@ def read(
 
     ``pages`` counts from zero; without it, all pages are read. ``layout`` names one of
     ``wenyi_pdf.layout.ENGINES`` or is an engine itself. ``without`` leaves out rules named in
-    ``wenyi_pdf.rules.DOCUMENT_RULES``.
+    ``wenyi_pdf.rules.RULES``.
 
     What fails on the way is left out and named in ``Document.problems``. ``Unusable`` is raised
     if the file cannot be opened, or if not one of its pages can be read.
     """
+    check_names(without)
     engine = layouts.load(layout)
     problems = Problems()
     read: list[Page] = []
@@ -153,6 +154,7 @@ def _structure(
                 page,
                 regions[page.index],
                 noted,
+                without,
                 default=None,
             )
             for page in read

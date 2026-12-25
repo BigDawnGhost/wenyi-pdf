@@ -45,12 +45,9 @@ def read(tmp_path, *lines: str, title: str = "doc_title", without: tuple[str, ..
     ],
 )
 def test_the_names_below_the_title_stay_as_they_are(tmp_path, line, names):
-    document = read(tmp_path, line, "Department of Physics, Boston")
+    document = read(tmp_path, line, "Boston University")
     assert document.names == names
-    assert [unit.text.text for unit in document.units] == [
-        "On Moving Text",
-        "Department of Physics, Boston",
-    ]
+    assert [unit.text.text for unit in document.units] == ["On Moving Text", "Boston University"]
 
 
 @pytest.mark.parametrize(
@@ -66,6 +63,9 @@ def test_the_names_below_the_title_stay_as_they_are(tmp_path, line, names):
         "June 4, 2026",
         "Boston College, State University",
         "Ann Smith, Overview",  # A single word is a name only where names are to be expected.
+        "Queens, New York January 13, 2023",  # A number behind a space is no mark.
+        "Section A, Statistical Analysis",
+        "System Design and Safety Culture",
     ],
 )
 def test_other_lines_below_a_title_are_translated(tmp_path, line):
@@ -73,9 +73,35 @@ def test_other_lines_below_a_title_are_translated(tmp_path, line):
     assert document.names == [] and line in [unit.text.text for unit in document.units]
 
 
+@pytest.mark.parametrize(
+    ("lines", "found"),
+    [
+        (("Ann Smith, Carl Jones", "Some words about it"), False),
+        (("Ann Smith, Carl Jones", "Some words about it", "Boston University"), True),
+        (("Ann Smith, Carl Jones", "ann@example.org"), True),
+        (("Ann B. Smith and Carl Jones", "Some words about it"), True),
+        (("Ann Smith\x01, Carl Jones", "Some words about it"), True),
+    ],
+)
+def test_names_need_more_than_capitals(tmp_path, lines, found):
+    assert read(tmp_path, *lines).names[-1:] == (["Carl Jones"] if found else [])
+
+
+@pytest.mark.parametrize("names", [("Ann Smith", "Carl Jones", "Li Wu"), ("Risk", "Two Parts")])
+def test_a_line_for_each_name_is_enough(tmp_path, names):
+    shown = "".join(
+        f"BT /F1 10 Tf 50 {320 - 12 * n} Td ({name}) Tj ET " for n, name in enumerate(names)
+    )
+    content = "BT /F2 16 Tf 50 350 Td (On Moving Text) Tj ET " + shown
+    regions = [region("doc_title", (48, 34, 200, 56)), region("text", (48, 70, 200, 110), 1)]
+    source = write_pdf(tmp_path / "a.pdf", content)
+    found = wenyi_pdf.read(source, layout=lambda page: regions).names
+    assert found == (list(names) if len(names) > 2 else [])
+
+
 def test_names_elsewhere_are_translated(tmp_path):
-    line = "Ann Smith, Carl Jones"
-    assert read(tmp_path, line).names == ["Ann Smith", "Carl Jones"]
+    line = "Ann B. Smith, Carl Jones"
+    assert read(tmp_path, line).names == ["Ann B. Smith", "Carl Jones"]
     assert read(tmp_path, line, without=("authors",)).names == []
     assert read(tmp_path, line, title="paragraph_title").names == []
     assert read(tmp_path, "Abstract", line).names == []
@@ -87,7 +113,7 @@ def test_a_long_text_ends_the_search_for_names(tmp_path):
             text=text, lines=[0] * lines, label=label, role="body", marker=object()
         )
 
-    source = write_pdf(tmp_path / "a.pdf", "BT /F1 10 Tf 50 350 Td (Ann Smith, Carl Jones) Tj ET")
+    source = write_pdf(tmp_path / "a.pdf", "BT /F1 10 Tf 50 350 Td (A. Smith, Carl Jones) Tj ET")
     layout = [region("text", (48, 41, 390, 54))]
     (page,) = wenyi_pdf.read(source, layout=lambda page: layout).layouts
     (names,) = page.blocks
@@ -107,7 +133,7 @@ def test_the_text_mentions_the_authors_by_the_same_names(tmp_path):
             return '{"translations": ["论文字移动", "写信给 Ann Smith。"]}'
         return '{"terms": [{"source": "Ann Smith", "target": "安·史密斯", "type": "person"}]}'
 
-    document = read(tmp_path, "Ann Smith, Carl Jones", "Write to Ann Smith.")
+    document = read(tmp_path, "Ann Smith\x01, Carl Jones", "Write to Ann Smith.")
     engine = wy.Engine(wy.Model("test", call=answer, max_retries=0), "en", "zh", genre="academic")
     file = tmp_path / "a.wenyi"
     translate(engine, file, document.paragraphs, names=document.names)

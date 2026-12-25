@@ -9,10 +9,10 @@ from dataclasses import dataclass
 
 from ..page.geometry import Box
 from ..page.glyphs import Stroke
-from ..page.text import Line, Word, lines_of, spaced
+from ..page.text import Line, Word, framed, lines_of, spaced
 from .contents import without_leaders
 from .data import NUMBER
-from .lists import BULLET
+from .lists import is_bullet
 from .paragraphs import ENDING
 
 MISSING = {"na", "n/a", "n.a.", "nil", "—", "–", "-", "...", "…", "x"}
@@ -127,13 +127,12 @@ def _segments(words: list[Word], upright: list[Box]) -> list[Segment]:
                     for stroke in upright
                 )
                 # A bullet starts a cell unless it leads the text it stands in front of.
-                bullet = BULLET.match(right.text) and len(right.text) == 1 and gap > 0.1 * size
+                bullet = is_bullet(right, line) and len(right.text) == 1 and gap > 0.1 * size
                 bullet = bullet and right.text not in "-–—*"
-                led = len(part) == 1 and BULLET.match(left.text) and gap < 3 * size
+                led = len(part) == 1 and is_bullet(left, line) and gap < 3 * size
                 edge = gap > 0.35 * size and any(abs(right.box.x0 - x) < 1.2 for x in edges)
-                if (gap > size or crossed or not level or bullet or edge) and not (
-                    led and not crossed
-                ):
+                inside = framed(left, right) and gap < size  # The "·" in "O(n·d)" is no bullet.
+                if crossed or not (led or inside) and (gap > size or not level or bullet or edge):
                     found.append(Segment(part, part[0].y))
                     part = []
                 part.append(right)

@@ -11,7 +11,7 @@ wenyi_pdf/
   typeset/       排版引擎（可换）；job.py 把工作写成普通数据，arrange.py 让相邻的段落和公式互相让位
   translate/     调用 Wenyi 翻译；名单里的注号归位；导出、读入人工译文；离线占位译文
   output/        合成成品：公式、链接、书签、自检、报告、标注图
-bench/           用带标签的公开 PDF 打分；不随包安装
+bench/           用带标签的公开 PDF 和 LaTeX 论文打分；不随包安装
 tests/           行为测试，PDF 都是现场手写的
 ```
 
@@ -79,18 +79,20 @@ document ← 以上全部   cli ← document
 
 ## 改规则
 
-规则分两层：
+规则分三处登记，都可以用 `--without 名字` 单独关掉，名字见 [rules.md](rules.md)：
 
-1. **单页规则**由 `rules/page.py` 依次调用，顺序和各文件的职责写在 `rules/__init__.py` 开头。
-2. **全文规则**登记在 `rules/document.py` 的 `DOCUMENT_RULES`，依次执行。每条是一个函数，接收全部页面并就地修改。
+1. **单页规则**由 `rules/page.py` 依次调用，登记在 `PAGE_RULES`。顺序和各文件的职责写在 `rules/__init__.py` 开头。
+2. **分段条件**登记在 `rules/paragraphs.py` 的 `PARAGRAPH_RULES`。每条是一个函数，接收两行之间的一个位置（`Place`），回答这里是否另起一段；任意一条说是就分。
+3. **全文规则**登记在 `rules/document.py` 的 `DOCUMENT_RULES`，依次执行。每条接收全部页面并就地修改。
 
-加一条全文规则：在 `rules/` 写一个函数，在 `DOCUMENT_RULES` 加一行，在 [rules.md](rules.md) 说明理由和来源。
-
-看一条全文规则值不值：
+加一条规则：写函数，登记一行，在 [rules.md](rules.md) 说明理由和来源（测试会检查有没有写）。然后看它值不值：
 
 ```bash
-uv run python bench/score.py --without captions
+uv run python bench/ablate.py review control            # 逐条关掉，各值多少
+uv run python bench/score.py review --without captions  # 只看一条
 uv run wenyi-pdf inspect paper.pdf out/ --without captions
 ```
+
+写规则时没看过的文件上，它要在几份里都有用，变差的不能多于变好的。做不到就不加，或者先看能否改好已有的一条。
 
 每条新规则至少配两个测试：一个它该管的例子，一个只是看着像、它不该管的例子。

@@ -22,13 +22,15 @@ For one page, ``page.structure_page`` applies them in this order:
 """
 
 from .authors import names_of
-from .document import DOCUMENT_RULES, RuleFailed, correct
+from .document import DOCUMENT_RULES, RULES, RuleFailed, check_names, correct
 from .page import structure_page
 from .units import paragraphs_of
 
 __all__ = [
     "DOCUMENT_RULES",
+    "RULES",
     "RuleFailed",
+    "check_names",
     "correct",
     "names_of",
     "paragraphs_of",

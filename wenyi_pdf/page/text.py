@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import statistics
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
@@ -20,6 +20,7 @@ class Word:
     underline: tuple[Stroke, ...] = ()  # The strokes drawn below it, often one.
     link: int | None = None
     bar: Stroke | None = None  # What it is, if it was drawn and not printed.
+    frame: int | None = None  # The number of the formula the layout model put a box around.
 
     def __post_init__(self) -> None:
         self.box = union(glyph.box for glyph in self.glyphs)
@@ -69,6 +70,7 @@ class Line:
         near = [w for w in self.words if abs(w.size - self.size) < 0.1 * self.size + 0.1]
         near = [word for word in near if not word.is_root] or near
         level = [word for word in near if not word.hangs] or near
+        level = [word for word in level if word.frame is None] or level
         self.y = statistics.median(word.y for word in level)
 
     @property
@@ -79,6 +81,11 @@ class Line:
                 parts.append(" ")
             parts.append(word.text)
         return "".join(parts)
+
+
+def framed(left: Word, right: Word) -> bool:
+    """Whether the layout model put one box around both, as parts of one formula."""
+    return left.frame is not None and left.frame == right.frame
 
 
 def has_space(left: Word, right: Word) -> bool:
@@ -218,7 +225,7 @@ def lines_of(words: Sequence[Word], *, gap: float | None = None) -> list[Line]:
             rows[min(below)[1]].append(word)
         else:
             rows.append([word])
-    rows = _join_raised(_join_level(rows))
+    rows = _join_framed(_join_raised(_join_level(rows)))
     lines: list[Line] = []
     for row in rows:
         row.sort(key=lambda word: word.box.x0)
@@ -284,6 +291,69 @@ def _beside(word: Word, row: list[Word]) -> bool:
         < 0.5 * word.size
         for other in row
     )
+
+
+def _join_framed(rows: list[list[Word]]) -> list[list[Word]]:
+    """Give a formula in a box of the layout model to one line, with its fractions and indices.
+
+    That is the line in which text goes on beside the box. If there are two of them, the box
+    holds two lines, and they stay two. A mere fraction has nothing level with the text: its line
+    is the one that passes between its halves.
+    """
+    places: dict[int, list[list[Word]]] = defaultdict(list)
+    for row in rows:
+        for frame in dict.fromkeys(word.frame for word in row if word.frame is not None):
+            places[frame].append(row)
+    for frame, found in places.items():
+        if len(found) < 2:
+            continue
+        beside = [row for row in found if _goes_on(row, frame)]
+        if len(beside) > 1:
+            continue
+        parts = [word for row in found for word in row if word.frame == frame]
+        beside = beside or [row for row in rows if _passes(row, parts)][:1]
+        middle = union(word.box for word in parts).cy
+        home = beside[0] if beside else min(found, key=lambda row: abs(_middle(row) - middle))
+        level, size = _level(home), max(word.size for word in home)
+        for row in found:
+            for word in list(row) if row is not home else ():
+                # Another line is further away, unless it is printed smaller, as in a fraction.
+                reach = 0.95 if word.size > 0.85 * size else 1.6
+                if word.frame == frame and abs(word.y - level) < reach * size:
+                    row.remove(word)
+                    home.append(word)
+    return [row for row in rows if row]
+
+
+def _goes_on(row: list[Word], frame: int) -> bool:
+    """Whether a row has text outside of all formulas, and a part of this one level with it."""
+    text = [word for word in row if word.frame is None and not word.hangs]
+    if not text:
+        return False
+    level = statistics.median(word.y for word in text)
+    size = max(word.size for word in text)
+    return any(
+        word.frame == frame and word.size > 0.85 * size and abs(word.y - level) < 0.1 * size
+        for word in row
+    )
+
+
+def _passes(row: list[Word], parts: list[Word]) -> bool:
+    """Whether a row of text runs between the upper and the lower half of a formula."""
+    box = union(word.box for word in parts)
+    return any(
+        word.frame is None
+        and not word.hangs
+        and min(part.y for part in parts) < word.y - 0.1 * word.size
+        and max(part.y for part in parts) > word.y + 0.1 * word.size
+        and max(box.x0 - word.box.x1, word.box.x0 - box.x1) < word.size
+        and word.size > max(part.size for part in parts)
+        for word in row
+    )
+
+
+def _middle(row: list[Word]) -> float:
+    return statistics.median(word.box.cy for word in row)
 
 
 def _join_level(rows: list[list[Word]]) -> list[list[Word]]:

@@ -11,8 +11,10 @@ import re
 from ..page.blocks import Block, PageLayout
 from ..page.text import Line, Word, raised
 
-# A mark may also stand on the line: "E. Turkel *".
-_MARK = re.compile(r"\s*[\d*∗⁎†‡§¶#]+(?:\s*,\s*[\d*∗⁎†‡§¶#]+)*(?=\s*(?:[|;,·•&]|and\b|AND\b|$))")
+# A mark may also stand on the line: "E. Turkel *". A number behind a space may be a date.
+_MARK = re.compile(
+    r"(?:\d+|\s*[*∗⁎†‡§¶#]+)(?:\s*,\s*[\d*∗⁎†‡§¶#]+)*(?=\s*(?:[|;,·•&]|and\b|AND\b|$))"
+)
 _BETWEEN = re.compile(r"\s*(?:[|;,·•&]|\band\b|\bAND\b)\s*")
 _PARTICLE = r"(?:van|von|de|der|den|di|da|del|du|la|le|bin|al|ter|zu)"
 _WORD = r"[^\W\d_](?:[^\W\d_]|[-'’.](?=[^\W\d_])|\.)*"
@@ -23,6 +25,8 @@ _NOBODY = re.compile(
     r"secretary|director|editor|chair|president|states\b|kingdom\b|china\b|usa\b)",
     re.I,
 )
+_INITIAL = re.compile(r"\b[^\W\d_]\.")
+_HOME = re.compile(r"universi|institut|college|laborator|\w@\w", re.I)
 _END = re.compile(r"(?:abstract|summary|contents|introduction|keywords)\b", re.I)
 
 
@@ -31,9 +35,14 @@ def find_authors(pages: list[PageLayout]) -> None:
         titles = [index for index, block in enumerate(page.blocks) if block.label == "doc_title"]
         if not titles:
             continue
-        for number, block in enumerate(page.blocks[titles[-1] + 1 :]):
+        below = page.blocks[titles[-1] + 1 :]
+        for number, block in enumerate(below):
             names = names_in(block)
-            if names and block.role in ("body", "title", "note", "unknown"):
+            if (
+                names
+                and block.role in ("body", "title", "note", "unknown")
+                and _proven(block, names, below[number + 1 : number + 3])
+            ):
                 # A single word may be a name, too, but only where names are to be expected.
                 if number == 0 or all(" " in name for name in names):
                     block.become("authors", "names below the title of the document")
@@ -54,25 +63,43 @@ def names_of(pages: list[PageLayout]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def names_in(block: Block) -> list[str]:
-    """The names a block consists of, or none if there is anything else or any doubt.
+def _proven(block: Block, names: list[str], below: list[Block]) -> bool:
+    """Whether anything but capitals says that these are people.
 
-    Capitals alone prove nothing, as headings have them, too. There must be several names with
-    something between them, marks behind them, or "By" in front.
+    "Section A, Statistical Analysis" looks like two names, too. People have marks behind them,
+    "By" in front, initials, a line for each of them, or the place where they work below.
     """
+    if _is_marked(block):
+        return True
+    return len(names) > 1 and (
+        any(_INITIAL.search(name) for name in names)
+        or len(block.lines) == len(names) > 2
+        or any(_HOME.search(other.text) for other in below)
+    )
+
+
+def names_in(block: Block) -> list[str]:
+    """The names a block consists of, or none if there is anything else in it."""
     if block.marker is not None:
         return []
-    text = " ".join(_without_marks(line) for line in block.lines).strip()
+    text = _plain(block)
     if _NOBODY.search(text):
         return []
-    plain = re.sub(r"^by\s+", "", text, flags=re.I)
-    names = _split(plain)
+    names = _split(text)
     if len(names) == 1 and len(block.lines) > 1:
         names = [name for line in block.lines for name in _split(_without_marks(line))]
     if not all(_is_name(name) for name in names) or not any(" " in name for name in names):
         return []
-    marked = plain != block.text.strip()
-    return names if len(names) > 1 or marked else []
+    return names
+
+
+def _plain(block: Block) -> str:
+    text = " ".join(_without_marks(line) for line in block.lines).strip()
+    return re.sub(r"^by\s+", "", text, flags=re.I)
+
+
+def _is_marked(block: Block) -> bool:
+    return _plain(block) != block.text.strip()
 
 
 def _without_marks(line: Line) -> str:

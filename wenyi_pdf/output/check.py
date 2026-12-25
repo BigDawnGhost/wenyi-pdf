@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 import pypdfium2 as pdfium
 
-from ..page.blocks import PageLayout
+from ..page.blocks import Block, PageLayout
 from ..page.geometry import Box
 from ..page.paragraph import Paragraph
+from ..page.text import Line
 from ..typeset.job import Typeset
 from .objects import Form
 from .report import Report
@@ -67,6 +69,32 @@ def compare(
             and name not in report.not_printed
         ):
             report.not_printed.append(name)
+
+
+def torn_formulas(layouts: list[PageLayout], paragraphs: list[Paragraph]) -> list[str]:
+    """The texts that hold a part of a formula while the rest of it went elsewhere.
+
+    The parts are in one box of the layout model, and on two lines that are closer to each other
+    than lines of text can be. A box around two lines, or two columns of a table, is no such case.
+    """
+    names = {
+        id(block): paragraph.unit.id
+        for paragraph in paragraphs
+        for chain in paragraph.places
+        for block in chain
+    }
+    torn = []
+    for layout in layouts:
+        parts: dict[int, list[tuple[Block, Line]]] = defaultdict(list)
+        for block in layout.blocks:
+            for line in block.lines:
+                for frame in {word.frame for word in line.words if word.frame is not None}:
+                    parts[frame].append((block, line))
+        for (one, a), (two, b) in (p for found in parts.values() for p in combinations(found, 2)):
+            cells = [(block.table, block.row, block.column) for block in (one, two)]
+            if cells[0] == cells[1] and abs(a.y - b.y) < 0.95 * max(a.size, b.size):
+                torn += [names[id(block)] for block in (one, two) if id(block) in names]
+    return list(dict.fromkeys(torn))
 
 
 def _ink(pixels: np.ndarray, box: Box, scale: float) -> float:

@@ -6,7 +6,7 @@ the text stays one paragraph, the number stays in it, the table stays as it is.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from ..page.blocks import Block, PageLayout
@@ -27,11 +27,35 @@ from .tables import cells_of
 from .terms import split_term
 from .wraps import find_icons
 
+# What can be left out, by the name of its function. The conditions in ``PARAGRAPH_RULES`` have
+# names of their own.
+PAGE_RULES = {
+    "small-signs": "find_small_signs",
+    "drawn-bars": "find_bars",
+    "icons": "find_icons",
+    "bullets": "name_bullets",
+    "terms": "split_term",
+    "contents": "entries_of",
+    "legends": "cut_at_drawings",
+    "paragraphs": "split_paragraphs",
+    "markers": "without_marker",
+    "formulas": "mark_formulas",
+    "tables": "cells_of",
+    "data": "is_data",
+}
+
 
 def structure_page(
-    page: Page, regions: Sequence[Region], problems: Problems = STRICT
+    page: Page,
+    regions: Sequence[Region],
+    problems: Problems = STRICT,
+    without: Collection[str] = (),
 ) -> PageLayout:
+    left_out = {PAGE_RULES[name] for name in without if name in PAGE_RULES}
+
     def attempt(rule: Callable[..., Any], *args: Any, default: Any = None) -> Any:
+        if rule.__name__ in left_out:
+            return default
         return problems.attempt(
             f"page {page.index + 1}, {rule.__name__.strip('_')}", rule, *args, default=default
         )
@@ -75,7 +99,7 @@ def structure_page(
             parts = [
                 part
                 for group in groups
-                for part in attempt(split_paragraphs, group, prose, default=[group])
+                for part in attempt(split_paragraphs, group, prose, without, default=[group])
             ]
         for index, part in enumerate(parts):
             block = _block(role, part, page.index, region.label, attempt)
@@ -89,7 +113,9 @@ def structure_page(
             kept = cell.is_number or attempt(is_data, text, default=False)
             paragraphs = [cell.lines]
             if not kept:
-                paragraphs = attempt(split_paragraphs, cell.lines, default=paragraphs)
+                paragraphs = attempt(
+                    split_paragraphs, cell.lines, True, without, default=paragraphs
+                )
             for part, lines in enumerate(paragraphs):
                 name = "number_cell" if kept else "cell"
                 block = _block(name, lines, page.index, "table", attempt)
