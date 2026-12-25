@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from wenyi_pdf.formulas import mark_formulas
-from wenyi_pdf.geometry import Box
-from wenyi_pdf.read import Font, Glyph
-from wenyi_pdf.text import Line, Word
+from wenyi_pdf.page.geometry import Box
+from wenyi_pdf.page.glyphs import Font, Glyph
+from wenyi_pdf.page.text import Line, Word
+from wenyi_pdf.rules.formulas import mark_formulas
 
 TEXT = Font("CMR10", False, False, True, False, False)
 MATH = Font("CMMI10", False, True, True, False, True)

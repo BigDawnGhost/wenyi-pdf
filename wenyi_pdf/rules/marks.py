@@ -1,0 +1,117 @@
+"""What single words carry: mathematics, links and underlines."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+
+from ..page.geometry import union
+from ..page.glyphs import Page, Stroke
+from ..page.regions import Region
+from ..page.text import Word
+
+ACCENTS = "ˆ˜¯˙¨ˇ˘^~"
+
+
+def find_accents(words: list[Word]) -> None:
+    """A slanted letter with a sign printed over it is a variable such as "û"."""
+    for word in words:
+        if len(word.glyphs) == 2 and word.font.italic:
+            letter, accent = word.glyphs
+            if letter.text.isalpha() and accent.text in ACCENTS:
+                word.formula |= accent.box.x0 < letter.box.x1 - 0.3 * accent.box.width
+    # TeX prints a wide accent from a font of its own, where a tilde may be called "e".
+    for pair in zip(words, words[1:]):
+        for accent, letter in (pair, pair[::-1]):
+            if (
+                accent.font.math
+                and len(accent.glyphs) == len(letter.glyphs) == 1
+                and letter.text.isalpha()
+                and accent.box.height < 0.4 * letter.size
+                and letter.y - 1.4 * letter.size < accent.box.cy < letter.y - 0.6 * letter.size
+                and letter.box.x0 - 0.3 * letter.size < accent.box.x0
+                and accent.box.x1 < letter.box.x1 + 0.3 * letter.size
+            ):
+                accent.formula = letter.formula = True
+
+
+def find_apostrophes(words: list[Word]) -> None:
+    """Some journals print the apostrophe of "Maxwell's" in a font that does not name it."""
+    for left, sign, right in zip(words, words[1:], words[2:]):
+        if (
+            len(sign.glyphs) == 1
+            and (sign.unreadable or sign.text == "Æ")
+            and right.text.rstrip(".,;:)") in ("s", "t", "d", "re", "ve", "ll")
+            and re.search(r"[^\W\d_]{2}$", left.text)
+            and not (left.formula or right.formula)
+            and max(sign.box.x0 - left.box.x1, right.box.x0 - sign.box.x1) < 0.1 * left.size
+            and abs(left.y - right.y) < 0.1 * left.size
+        ):
+            sign.text, sign.formula = "’", False
+
+
+def find_fractions(words: list[Word], bars: Iterable[Stroke]) -> None:
+    """What stands close above and below a bar in the middle of a line is one fraction.
+
+    The bar of a sum has figures above and below, too, but no word beside it at that height.
+    """
+    for bar in (stroke.box for stroke in bars):
+        near = [word for word in words if bar.width < 6 * word.size and word.box.x_overlap(bar) > 0]
+        above = [word for word in near if 0 <= bar.cy - word.y < 0.5 * word.size]
+        below = [word for word in near if 0.5 * word.size < word.y - bar.cy < 1.2 * word.size]
+        parts = [*above, *below]
+        if not above or not below:
+            continue
+        whole, reach = union(word.box for word in parts), 0.5 * parts[0].size
+        fit = abs(whole.x0 - bar.x0) < reach and abs(whole.x1 - bar.x1) < reach
+        beside = any(
+            0.1 * word.size < word.y - bar.cy < 0.45 * word.size
+            and max(bar.x0 - word.box.x1, word.box.x0 - bar.x1) < word.size
+            for word in words
+            if word not in parts
+        )
+        if fit and beside:
+            for word in parts:
+                word.formula = True
+
+
+def mark_words(words: list[Word], page: Page, regions: Sequence[Region]) -> None:
+    formulas = [region.box for region in regions if region.label == "inline_formula"]
+    bars = [stroke for stroke in page.strokes if stroke.horizontal and stroke.alone]
+    for before, word in zip([None, *words], words):
+        x, y = word.box.cx, word.box.cy
+        word.formula = (
+            word.unreadable or word.font.math or any(box.contains(x, y) for box in formulas)
+        )
+        if re.fullmatch(r"st|nd|rd|th", word.text) and before is not None:
+            if word.box.x0 - before.box.x1 < 0.2 * word.size and re.search(r"[\w)-]$", before.text):
+                word.formula = False  # "i-th" is to be translated; only the variable is an object.
+        for link in page.links:
+            if link.box.contains(x, y):
+                word.link = link.annotation
+        for stroke in bars:
+            if (
+                stroke.is_long
+                and -0.02 * word.size < stroke.box.cy - word.y < 0.25 * word.size
+                and stroke.box.x0 - 1.5 < x < stroke.box.x1 + 1.5
+            ):
+                word.underline = stroke
+    find_fractions(words, bars)
+    find_accents(words)
+    find_apostrophes(words)
+    # A stroke much longer than the words above it separates, and so does one below words that
+    # stand far apart, such as the numbers of columns; neither underlines.
+    covered: dict[int, list[Word]] = defaultdict(list)
+    for word in words:
+        if word.underline is not None:
+            covered[id(word.underline)].append(word)
+    for group in covered.values():
+        stroke = group[0].underline
+        printed = sum(word.box.width + 0.3 * word.size for word in group)
+        if (
+            stroke.box.width > 1.15 * union(word.box for word in group).width + 2
+            or stroke.box.width > 1.6 * printed
+        ):
+            for word in group:
+                word.underline = None

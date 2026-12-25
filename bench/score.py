@@ -1,39 +1,42 @@
-"""score.py DOCUMENT...: how much of the tagged structure is found, by us and by BabelDOC.
+"""score.py [--without RULE] DOCUMENT...: how much of the tagged structure is found.
 
 "development" and "sealed" stand for all documents of a set. The regions of the layout models and
-the paragraphs of BabelDOC must be there already; what is missing is left out.
+the paragraphs of BabelDOC must be there already; what is missing is left out. ``--without`` leaves
+out a document rule, to see what it is worth.
 """
 
 from __future__ import annotations
 
-import pickle
-import sys
+import argparse
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 
 import numpy as np
 from babeldoc import layouts
 from documents import WORK, names, pages_of, path_of
+from measure import Score, score_page
+from regions import load_regions
+from tags import read_tags
 
-from wenyi_pdf.read import read_pages
-from wenyi_pdf.score import Score, score_page
-from wenyi_pdf.structure import correct, structure_page
-from wenyi_pdf.tags import read_tags
+from wenyi_pdf.pdf.read import read_pages
+from wenyi_pdf.rules import DOCUMENT_RULES, correct, structure_page
 
 MODELS = ("yolo", "heron", "v2", "v3", "v4")
 PROSE = ("body", "footnote", "caption", "toc")
 Key = tuple[str, str, int]  # System, document, page.
 
 
-def scores_of(name: str) -> dict[Key, Score]:
+def scores_of(name: str, without: list[str]) -> dict[Key, Score]:
     read = list(read_pages(path_of(name), pages_of(name)))
     tags = read_tags(path_of(name), read)
     systems = {}
     if (file := WORK / "babeldoc" / f"{name}.json").exists():
         systems["babeldoc"] = layouts(file, read)
     for model in MODELS:
-        if (file := WORK / "regions" / f"{model}-{name}.pkl").exists():
-            regions = pickle.loads(file.read_bytes())
-            systems[model] = correct([structure_page(page, regions[page.index]) for page in read])
+        if (file := WORK / "regions" / f"{model}-{name}.json").exists():
+            regions = load_regions(file)
+            found = [structure_page(page, regions[page.index]) for page in read]
+            systems[model] = correct(found, without)
     return {
         (system, name, page.index): score_page(page, tags.get(page.index, []))
         for system, pages in systems.items()
@@ -70,10 +73,14 @@ def interval(scores: dict[Key, Score], system: str, other: str) -> np.ndarray:
 
 
 def main() -> None:
-    chosen = names(sys.argv[1:] or ["development"])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("documents", nargs="*", default=["development"])
+    parser.add_argument("--without", action="append", default=[], choices=DOCUMENT_RULES)
+    options = parser.parse_args()
+    chosen = names(options.documents)
     scores: dict[Key, Score] = {}
     with ProcessPoolExecutor(4) as pool:
-        for part in pool.map(scores_of, chosen):
+        for part in pool.map(partial(scores_of, without=options.without), chosen):
             scores.update(part)
     found = {key[0] for key in scores}
     systems = [system for system in ("babeldoc", *MODELS) if system in found]

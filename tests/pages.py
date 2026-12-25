@@ -7,8 +7,8 @@ from pathlib import Path
 import pikepdf
 from pikepdf import Array, Dictionary, Name
 
-from wenyi_pdf.geometry import Box
-from wenyi_pdf.layout import Region
+from wenyi_pdf.page.geometry import Box
+from wenyi_pdf.page.regions import Region
 
 
 def write_pdf(path: Path, *contents: str, link: tuple[int, int, int, int] | None = None) -> Path:

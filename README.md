@@ -12,7 +12,7 @@ PDF ─ 读字形 ─ 版面模型 ─ 规则 ─ wy.Unit ─ Wenyi 翻译与对
 - 被展示公式隔开、跨栏或跨页的一句话，作为一段翻译，再拆回原来的几个框。
 - 完成后逐页比较像素：译文以外的地方若有变化，会写在报告里。
 
-规则、证据和已知缺口见 [docs/rules.md](docs/rules.md)，测量数字见 [docs/measurement.md](docs/measurement.md)。
+目录结构、怎么换版面模型或排版引擎见 [docs/architecture.md](docs/architecture.md)；规则、证据和已知缺口见 [docs/rules.md](docs/rules.md)，测量数字见 [docs/measurement.md](docs/measurement.md)。
 
 ## 安装
 
@@ -36,6 +36,9 @@ uv run wenyi-pdf translate paper.pdf paper.zh.pdf --pages 1-10 --model deepseek
 
 # 翻译：使用 Wenyi Desktop 存在系统凭据库里的 Key，关闭思考（仅 Linux 路径）
 uv run --extra desktop wenyi-pdf translate paper.pdf paper.zh.pdf --pages 1-10 --desktop deepseek
+
+# 换版面模型，或关掉某条全文规则看区别
+uv run wenyi-pdf inspect paper.pdf out/ --layout v4 --without flow
 
 # 人工翻译：导出文字，填好 target 再排回去
 uv run wenyi-pdf texts paper.pdf texts.json

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from pages import region, write_pdf
 
-from wenyi_pdf.read import read_pages
-from wenyi_pdf.structure import correct, structure_page
-from wenyi_pdf.units import paragraphs_of
+from wenyi_pdf.pdf.read import read_pages
+from wenyi_pdf.rules import correct, paragraphs_of, structure_page
 
 
 def layout(path, *regions):
@@ -88,3 +87,18 @@ def test_running_heads_share_one_translation_and_page_numbers_have_none(tmp_path
     heads = [p for p in paragraphs if p.unit.text.text == "A RUNNING HEAD"]
     assert len(heads) == 1 and len(heads[0].places) == 3
     assert not any(p.unit.text.text.isdigit() for p in paragraphs)
+
+
+def test_a_formula_at_the_end_of_a_page_stays_within_its_sentence(tmp_path):
+    first = "BT /F1 10 Tf 50 60 Td (For every number we put) Tj /F4 10 Tf 100 -30 Td (a = b) Tj ET"
+    second = "BT /F1 10 Tf 50 350 Td (where the letter is fixed.) Tj ET"
+    pages = layout(
+        write_pdf(tmp_path / "a.pdf", first, second),
+        [
+            region("text", (48, 328, 300, 346), 0),
+            region("display_formula", (140, 358, 260, 376), 1),
+        ],
+        [region("text", (48, 38, 300, 56))],
+    )
+    (paragraph,) = paragraphs_of(pages)
+    assert paragraph.unit.text.text == "For every number we put\ufffcwhere the letter is fixed."

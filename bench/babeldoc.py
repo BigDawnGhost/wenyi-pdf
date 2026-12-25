@@ -63,7 +63,7 @@ def _characters(value: Any) -> Iterator[dict[str, Any]]:
 
 
 def layouts(file: Path, read: list[Any]) -> list[Any]:
-    from wenyi_pdf.blocks import PageLayout
+    from wenyi_pdf.page.blocks import PageLayout
 
     pages = {page["page"]: page["paragraphs"] for page in json.loads(file.read_text())}
     result = []

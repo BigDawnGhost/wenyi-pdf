@@ -35,7 +35,7 @@ BabelDOC 用 PyPI 上的 0.8.2 原版，单独的环境，没有 bridge 的任�
 
 失分的 54% 集中在五页。对照图片看过：一页索引、两页大表是我们切错；另外两页切分是对的，是标签的问题（一页在每个图号链接处把段落拆开，一页把参考文献标成了表格）。分数没有为此调整，它们对各系统同样扣分。
 
-目前仍用 V3：规则是在它上面调的，换成 V4 的收益还测不出来。`bench/` 保留了各模型的接口，可以随时重测。
+目前仍用 V3：规则是在它上面调的，换成 V4 的收益还测不出来。各模型都已登记为可换的引擎（见[目录与分层](architecture.md)），可以随时重测。
 
 | 模型 | 许可 | 备注 |
 | --- | --- | --- |
@@ -53,9 +53,11 @@ BabelDOC 用 PyPI 上的 0.8.2 原版，单独的环境，没有 bridge 的任�
 
 ```bash
 export PYTHONPATH=.
-# 模型文件放进 work/bench/models/，文件名见 bench/models.py；PDF 会自动下载
+# PDF 和版面模型会自动下载；yolo 要自己把文件放到 work/bench/models/yolo.onnx
 uv run python bench/regions.py v3 development sealed
 # 原版 BabelDOC 装在自己的环境里，见 bench/babeldoc.sh 开头
 PYTHON=.venv/bin/python bench/babeldoc.sh ecb
 uv run python bench/score.py sealed
+# 关掉一条全文规则再测
+uv run python bench/score.py sealed --without flow
 ```
