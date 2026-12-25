@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
 import wenyi_core as wy
@@ -161,20 +161,19 @@ def _continues(pieces: list[Any], previous: Word, line: Line, words: list[Word])
 
 
 def _parts(words: list[Word], line: Line, name: str, page: int, gap: float = 0.0) -> list[Object]:
-    """A long formula in pieces, which may stand on two lines: a list breaks behind its commas,
-    and what is still long behind "=" or "+" outside of brackets.
-    """
-    runs = [
-        piece
-        for item in _pieces(words, line, lambda run, after: run[-1].text[-1] in ",;" and after)
-        for piece in _pieces(
-            item,
-            line,
-            lambda run, after: (
-                _RELATION.search(run[-1].text) or (_SUM.search(run[-1].text) and len(run) > 1)
-            ),
-        )
-    ]
+    """A long formula in pieces: a line may break after "=" or "+" outside of brackets."""
+    runs: list[list[Word]] = [[]]
+    long = words[-1].box.x1 - words[0].box.x0 > 7 * line.size
+    depth = 0
+    for index, word in enumerate(words):
+        runs[-1].append(word)
+        depth += sum(map(word.text.count, "([{⟨")) - sum(map(word.text.count, ")]}⟩"))
+        level = word.size > 0.85 * line.size and abs(word.y - line.y) < 0.1 * line.size
+        if not long or depth or not level or index + 1 == len(words):  # Not within an exponent.
+            continue
+        # A sign at the beginning of a piece belongs to what follows it.
+        if _RELATION.search(word.text) or (_SUM.search(word.text) and len(runs[-1]) > 1):
+            runs.append([])
     parts = []
     for number, run in enumerate(runs):
         glyphs = [glyph for word in run for glyph in word.glyphs]
@@ -185,28 +184,6 @@ def _parts(words: list[Word], line: Line, name: str, page: int, gap: float = 0.0
         key = f"{name}/{number}" if number else name
         parts.append(Object(key, page, glyphs, box, line.y, line.size, space))
     return parts
-
-
-def _pieces(
-    words: list[Word], line: Line, may_break: Callable[[list[Word], bool], Any]
-) -> list[list[Word]]:
-    """Cut a long formula where ``may_break`` says so of the words before and a space after.
-
-    A sign at the beginning of a piece belongs to what follows it.
-    """
-    if words[-1].box.x1 - words[0].box.x0 <= 7 * line.size:
-        return [words]
-    runs: list[list[Word]] = [[]]
-    depth = 0
-    for word, following in zip(words, [*words[1:], None]):
-        runs[-1].append(word)
-        depth += sum(map(word.text.count, "([{⟨")) - sum(map(word.text.count, ")]}⟩"))
-        level = word.size > 0.85 * line.size and abs(word.y - line.y) < 0.1 * line.size
-        if depth or not level or following is None:  # Not within an exponent.
-            continue
-        if may_break(runs[-1], has_space(word, following)):
-            runs.append([])
-    return runs
 
 
 def _formula_runs(line: Line) -> Iterable[tuple[list[Word], bool]]:

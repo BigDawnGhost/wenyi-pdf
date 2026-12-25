@@ -11,7 +11,7 @@ import re
 from dataclasses import replace
 from itertools import takewhile
 
-from ..page.text import Line, Word, framed
+from ..page.text import Line, Word
 from .marks import ACCENTS
 
 _STOP = re.compile(r"^[,.;:!?，。；：、]$")
@@ -165,7 +165,8 @@ def _open(text: str) -> int:
 def _bind_stops(words: list[Word], line: Line) -> None:
     """A comma belongs to the formula inside brackets, and where no word space follows it.
 
-    So does one between two parts of what the layout model takes for one formula.
+    Elsewhere it is the sentence's, even if the layout model puts one box around both sides: "at
+    x = 1, y already grows" is about two things, and a list has other commas in Chinese.
     """
     start = 0
     while start < len(words):
@@ -183,10 +184,7 @@ def _bind_stops(words: list[Word], line: Line) -> None:
                 right.box.x0 - left.box.x1 < 0.22 * line.size
                 for left, right in zip(words[start:end], words[start + 1 : end + 1])
             )
-            listed = framed(words[start - 1], words[end]) and all(
-                word.text in ",:;" for word in words[start:end]
-            )
-            if inside or tight or listed:
+            if inside or tight:
                 for word in words[start:end]:
                     word.formula = True
         start = max(end, start + 1)

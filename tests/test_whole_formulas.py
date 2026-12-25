@@ -93,27 +93,16 @@ def test_a_formula_without_text_beside_it_is_one_line():
     assert len(lines_of(words)) == 1
 
 
-@pytest.mark.parametrize(
-    ("frames", "found"),
-    [
-        ((0, 0), [True, True, True]),
-        ((0, 1), [True, False, True]),
-        ((None,) * 2, [True, False, True]),
-    ],
-)
-def test_a_comma_within_a_box_belongs_to_the_formula(frames, found):
-    line = Line(
-        [
-            word("a", 0, frame=frames[0], font=MATH),
-            word(",", 5, frame=frames[0]),
-            word("b", 13, frame=frames[1], font=MATH),
-        ]
-    )
+@pytest.mark.parametrize("frames", [(0, 0), (0, 1), (None, None)])
+def test_a_comma_between_two_formulas_is_the_sentence_s(frames):
+    """The box may take in both sides of "at x = 1, y already grows"."""
+    parts = [word("a", 0, frame=frames[0], font=MATH), word(",", 5, frame=frames[0])]
+    line = Line([*parts, word("b", 13, frame=frames[1], font=MATH)])
     (marked,) = mark_formulas([line])
-    assert [part.formula for part in marked.words] == found
+    assert [part.formula for part in marked.words] == [True, False, True]
 
 
-def test_the_full_stop_within_a_box_does_not():
+def test_the_full_stop_within_a_box_is_too():
     line = Line([word("a.", 0, frame=0, font=MATH), word("b", 13, frame=0, font=MATH)])
     (marked,) = mark_formulas([line])
     assert [part.formula for part in marked.words] == [True, False, True]
@@ -253,9 +242,8 @@ def test_a_dot_within_a_formula_is_no_bullet_of_a_cell(tmp_path, framed, cells):
 @pytest.mark.parametrize(
     ("formula", "pieces"),
     [
-        ("p = 1, q = 2, r = 3, s = 4", ["p=1,", "q=2,", "r=3,", "s=4"]),
         ("p = q + r + s + t + u + v + w", ["p=", "q+", "r+", "s+", "t+", "u+", "v+", "w"]),
-        ("p = 1, q = 2", ["p=1,q=2"]),  # A short one stays whole.
+        ("p = q + r", ["p=q+r"]),  # A short one stays whole.
     ],
 )
 def test_where_a_long_formula_may_break(tmp_path, formula, pieces):
