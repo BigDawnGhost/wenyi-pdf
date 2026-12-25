@@ -65,10 +65,10 @@
   low
 }
 
-// The slice of text each frame takes, and whether everything found a place.
-#let share(unit, size, pitch) = {
-  let (rest, parts) = (unit.tokens, ())
-  let frames = unit.frames
+// The slice of text each frame of one group takes, and whether everything found a place.
+#let share-group(unit, group, size, pitch) = {
+  let (rest, parts) = (group.tokens, ())
+  let frames = unit.frames.slice(group.start, group.start + group.count)
   if unit.even {
     // Text that runs over a page break keeps its share on each page, so that the numbers
     // of footnotes stay on the page of their notes.
@@ -86,11 +86,24 @@
     }
   }
   for (index, frame) in frames.enumerate() {
-    let count = fill(unit, size, pitch, frame, rest, index == 0)
+    let count = fill(unit, size, pitch, frame, rest, group.start + index == 0)
     parts.push(rest.slice(0, count))
     rest = rest.slice(count)
   }
   (parts: parts, done: rest.len() == 0)
+}
+
+#let share(unit, size, pitch) = {
+  let (parts, last, done) = ((), (), true)
+  for group in unit.groups {
+    let found = share-group(unit, group, size, pitch)
+    for (index, part) in found.parts.enumerate() {
+      parts.push(part)
+      last.push(found.parts.slice(index + 1).all(part => part.len() == 0))
+    }
+    done = done and found.done
+  }
+  (parts: parts, last: last, done: done)
 }
 
 #let fit(unit) = {
@@ -119,12 +132,11 @@
       for unit in data.units {
         if unit.frames.all(frame => frame.page != number) { continue }
         let result = fit(unit)
-        let parts = share(unit, result.size, result.pitch).parts
+        let (parts, last) = share(unit, result.size, result.pitch)
         for (index, frame) in unit.frames.enumerate() {
           if frame.page != number or parts.at(index).len() == 0 { continue }
-          let last = parts.slice(index + 1).all(part => part.len() == 0)
           place(top + left, dx: frame.x * 1pt, dy: frame.baseline * 1pt - 0.88 * result.size,
-            layout(unit, result.size, result.pitch, frame.width * 1pt, parts.at(index), last: last, first: index == 0))
+            layout(unit, result.size, result.pitch, frame.width * 1pt, parts.at(index), last: last.at(index), first: index == 0))
         }
       }
     })

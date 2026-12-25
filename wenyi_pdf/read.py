@@ -6,9 +6,11 @@ it resolves colours of any colour space, and characters pdfminer has no Unicode 
 
 from __future__ import annotations
 
+import io
 import logging
 import math
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,10 +18,13 @@ from typing import Any
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as fpdf
+from fontTools import agl
+from fontTools.cffLib import CFFFontSet
 from pdfminer.pdfdevice import PDFTextDevice
 from pdfminer.pdffont import PDFUnicodeNotDefined
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
+from pdfminer.pdftypes import resolve1
 from pdfminer.utils import apply_matrix_pt, mult_matrix
 
 from .geometry import Box
@@ -61,6 +66,7 @@ class Glyph:
     code: tuple[int, int] | None  # Byte range in that element; None if it cannot be cut.
     advance: float  # Displacement as a TJ number, so removing the glyph can keep the pen moving.
     color: str = "#000000"
+    mark: int | str | None = None  # Marked content: its number, or "Artifact" and its subtype.
 
 
 @dataclass(frozen=True)
@@ -123,6 +129,50 @@ def _describe(font: Any) -> Font:
     )
 
 
+class _Fonts(PDFResourceManager):
+    """Reads the encoding inside a compact font program, which pdfminer leaves aside."""
+
+    def get_font(self, objid: object, spec: Any) -> Any:
+        known = objid is not None and objid in self._cached_fonts
+        font = super().get_font(objid, spec)
+        encoding = resolve1(spec.get("Encoding"))
+        base = resolve1(encoding.get("BaseEncoding")) if isinstance(encoding, dict) else encoding
+        if not known and base is None and hasattr(font, "cid2unicode"):
+            built_in = _built_in_encoding(font)
+            if built_in:
+                named = _named(encoding) if isinstance(encoding, dict) else set()
+                kept = {code: text for code, text in font.cid2unicode.items() if code in named}
+                font.cid2unicode = {**built_in, **kept}
+        return font
+
+
+def _named(encoding: dict[str, Any]) -> set[int]:
+    codes, code = set(), 0
+    for item in resolve1(encoding.get("Differences")) or []:
+        if isinstance(item, int):
+            code = item
+        else:
+            codes.add(code)
+            code += 1
+    return codes
+
+
+def _built_in_encoding(font: Any) -> dict[int, str]:
+    stream = resolve1((getattr(font, "descriptor", None) or {}).get("FontFile3"))
+    if stream is None:
+        return {}
+    try:
+        program = CFFFontSet()
+        program.decompile(io.BytesIO(stream.get_data()), None)
+        encoding = program[0].Encoding
+    except Exception:  # A broken font program: the usual encoding is as good a guess as any.
+        return {}
+    if isinstance(encoding, str):
+        return {}
+    names = {code: name for code, name in enumerate(encoding) if name and name != ".notdef"}
+    return {code: text for code, name in names.items() if (text := agl.toUnicode(name))}
+
+
 class _Device(PDFTextDevice):
     """Collects glyphs and rules in displayed space with y still growing upwards."""
 
@@ -135,6 +185,23 @@ class _Device(PDFTextDevice):
         self.draws: dict[StreamPath, int] = {}
         self.path: list[int] = []
         self._fonts: dict[int, Font] = {}
+        self._marks: list[int | str | None] = []
+
+    # Tagged PDF -------------------------------------------------------------------------
+
+    def begin_tag(self, tag: Any, props: Any = None) -> None:
+        mark = self._marks[-1] if self._marks else None
+        props = props if isinstance(props, dict) else {}
+        if getattr(tag, "name", "") == "Artifact":
+            subtype = getattr(resolve1(props.get("Subtype")), "name", "")
+            mark = f"Artifact {subtype}".strip()
+        elif "MCID" in props:
+            mark = resolve1(props["MCID"])
+        self._marks.append(mark)
+
+    def end_tag(self) -> None:
+        if self._marks:
+            self._marks.pop()
 
     def font(self, font: Any) -> Font:
         key = id(font)
@@ -185,6 +252,8 @@ class _Device(PDFTextDevice):
                     text = UNREADABLE
                 if not text or text == "\x00" or "(cid:" in text:
                     text = UNREADABLE
+                elif any("\ufb00" <= char <= "\ufb06" for char in text):
+                    text = unicodedata.normalize("NFKC", text)  # "ﬁ" is two letters.
                 self._glyph(
                     text,
                     (x, y + textstate.rise),
@@ -249,6 +318,7 @@ class _Device(PDFTextDevice):
                 piece=piece,
                 code=code,
                 advance=advance,
+                mark=self._marks[-1] if self._marks else None,
             )
         )
 
@@ -304,6 +374,12 @@ class _Interpreter(PDFPageInterpreter):
         self.device.next_show()
         super().do_TJ(seq)
 
+    def do_BDC(self, tag: Any, props: Any) -> None:
+        if not isinstance(props, dict):
+            named = resolve1((self.resources or {}).get("Properties")) or {}
+            props = resolve1(named.get(getattr(props, "name", "")))
+        self.device.begin_tag(tag, props)
+
     def do_Do(self, xobjid_arg: Any) -> None:
         self.device.enter_form()
         try:
@@ -317,7 +393,7 @@ def read_pages(path: str | Path, pages: Iterable[int] | None = None) -> Iterator
     """Yield the selected pages, counted from zero, or all of them."""
     wanted = None if pages is None else set(pages)
     renderer = pdfium.PdfDocument(path)
-    resources = PDFResourceManager()
+    resources = _Fonts()
     try:
         with open(path, "rb") as file:
             for index, page in enumerate(PDFPage.get_pages(file)):
@@ -369,9 +445,10 @@ def _page_matrix(page: Any) -> tuple[Matrix, float, float]:
 def _ask_pdfium(glyphs: list[Glyph], shown: Any, matrix: Matrix, height: float) -> None:
     """Take colours, and characters the fonts do not name, from PDFium's glyph at that spot."""
     text = shown.get_textpage()
-    found: dict[tuple[int, int], tuple[str, str]] = {}
+    found: dict[tuple[int, int], tuple[str, str, Box | None]] = {}
     x, y = fpdf.c_double(), fpdf.c_double()
     r, g, b, a = (fpdf.c_uint() for _ in range(4))
+    edges = [fpdf.c_double() for _ in range(4)]  # Left, right, bottom, top.
     for index in range(text.count_chars()):
         if not fpdf.FPDFText_GetCharOrigin(text, index, x, y):
             continue
@@ -380,7 +457,16 @@ def _ask_pdfium(glyphs: list[Glyph], shown: Any, matrix: Matrix, height: float) 
         if fpdf.FPDFText_GetFillColor(text, index, r, g, b, a):
             color = f"#{r.value:02x}{g.value:02x}{b.value:02x}"
         px, py = apply_matrix_pt(matrix, (x.value, y.value))
-        found.setdefault((round(px), round(height - py)), (chr(code) if code else "", color))
+        ink = None
+        if fpdf.FPDFText_GetCharBox(text, index, *edges):
+            corners = [
+                apply_matrix_pt(matrix, (edges[i].value, edges[j].value))
+                for i in (0, 1)
+                for j in (2, 3)
+            ]
+            xs, ys = [c[0] for c in corners], [height - c[1] for c in corners]
+            ink = Box(min(xs), min(ys), max(xs), max(ys))
+        found.setdefault((round(px), round(height - py)), (chr(code) if code else "", color, ink))
     for glyph in glyphs:
         column, row = round(glyph.x), round(glyph.y)
         for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -389,6 +475,12 @@ def _ask_pdfium(glyphs: list[Glyph], shown: Any, matrix: Matrix, height: float) 
                 glyph.color = match[1]
                 if glyph.text == UNREADABLE and match[0].isprintable() and match[0]:
                     glyph.text = match[0]
+                if glyph.font.math and match[2] is not None and match[2].area:
+                    # Large signs hang far from their baseline; only their ink says where they are.
+                    ink = match[2]
+                    glyph.box = Box(
+                        min(glyph.box.x0, ink.x0), ink.y0, max(glyph.box.x1, ink.x1), ink.y1
+                    )
                 break
 
 
@@ -408,8 +500,6 @@ def _rules(device: _Device, height: float) -> Iterator[Rule]:
 
 
 def _links(page: Any, matrix: Matrix, height: float) -> Iterator[Link]:
-    from pdfminer.pdftypes import resolve1
-
     for index, item in enumerate(resolve1(page.annots) or []):
         annotation = resolve1(item)
         if not isinstance(annotation, dict):

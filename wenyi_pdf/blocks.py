@@ -47,6 +47,7 @@ class Block:
     marker: Word | None = None  # A bullet or number in front, which stays on the page.
     after: Block | None = None  # The paragraph goes on there, in the next column or page.
     before: Block | None = None
+    shown: list[Block] = field(default_factory=list)  # Displayed formulas between it and before.
     table: int | None = None
     row: int = 0
     column: int = 0
@@ -107,15 +108,19 @@ def split_paragraphs(lines: list[Line], *, prose: bool = True) -> list[list[Line
     left = min(line.box.x0 for line in lines)
     right = max(line.box.x1 for line in lines)
     parts = [[lines[0]]]
+    # Where most lines end early, as in an index, every one of them is an entry.
+    early = sum(_fits(a, b, right) for a, b in zip(lines, lines[1:]))
+    entries = early >= (2 if prose else 3) and early >= 0.5 * (len(lines) - 1)
     for index, line in enumerate(lines[1:], 1):
         previous = lines[index - 1]
         size = line.size
         fresh = (
             pitches[index - 1] > (1.35 * usual if len(lines) > 2 else 1.9 * size)
             or abs(line.size - previous.size) > 0.12 * size
-            or _style(line) != _style(previous)
+            or _changes_style(previous, line)
             or starts_item(line)
             or _steps_out(parts[-1], line, _fits(previous, line, right))
+            or (entries and _fits(previous, line, right) and not line.text[:1].islower())
         )
         if prose and not fresh:
             # The first word would have fitted on the line above, so that line was ended.
@@ -132,6 +137,21 @@ def split_paragraphs(lines: list[Line], *, prose: bool = True) -> list[list[Line
             parts.append([])
         parts[-1].append(line)
     return parts
+
+
+def _changes_style(previous: Line, line: Line) -> bool:
+    """Whether bold or grey italic text gives way to other text exactly between the lines.
+
+    A run-in heading may fill its line; then the style changes inside a line, not between two.
+    """
+    if _style(line) == _style(previous) or re.search(r"[-\u2010\u00ad]$", previous.text):
+        return False
+    last, first = previous.words[-1], line.words[0]
+    return (
+        last.font.bold != first.font.bold
+        or last.font.italic != first.font.italic
+        or (last.color != first.color)
+    )
 
 
 def _style(line: Line) -> tuple[bool, bool]:
@@ -201,6 +221,8 @@ def is_data(text: str) -> bool:
         return True
     words = [t for t in tokens if re.fullmatch(r"[\"'(“‘]*[^\W\d_]{2,}[\"')”’.,;:!?]*", t)]
     codes = [t for t in tokens if re.search(r"\d", t)]
+    if any(re.search(r"[^\W\d_]{4}", word) and not word.isupper() for word in words):
+        return False
     return len(tokens) >= 3 and len(words) < 0.2 * len(tokens) and len(codes) > 0.6 * len(tokens)
 
 

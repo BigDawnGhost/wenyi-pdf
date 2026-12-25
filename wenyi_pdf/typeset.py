@@ -143,9 +143,8 @@ def _unit(
     families = FONTS.get(language, FONTS["zh"])
     upright = families["serif" if look.font.serif else "sans"]
     slanted = [upright[0], families["italic"], *upright[1:]]
-    tokens = _tokens(paragraph, split=len(chain) > 1)
     return {
-        "tokens": tokens,
+        "groups": _groups(paragraph, chain),
         "frames": frames,
         "size": look.size,
         "pitch": max(pitch, look.size),
@@ -168,18 +167,48 @@ def _unit(
     }
 
 
+def _groups(paragraph: Paragraph, chain: list[Block]) -> list[dict[str, Any]]:
+    """Deal the text out to the runs of frames that lie between displayed formulas."""
+    starts = [index for index, block in enumerate(chain) if index == 0 or block.shown]
+    sizes = [b - a for a, b in zip(starts, [*starts[1:], len(chain)])]
+    parts: list[list[dict[str, Any]]] = [[]]
+    for token in _tokens(paragraph, split=len(chain) > 1):
+        if "shown" in token:
+            parts.append([])
+        else:
+            parts[-1].append(token)
+    if len(parts) != len(starts):
+        # The translation lost a formula: keep the shares the original had.
+        tokens = [token for part in parts for token in part]
+        letters = [
+            sum(len(block.text) for block in chain[start : start + size])
+            for start, size in zip(starts, sizes)
+        ]
+        ends = [
+            round(sum(letters[: i + 1]) / sum(letters) * len(tokens)) for i in range(len(letters))
+        ]
+        parts = [tokens[a:b] for a, b in zip([0, *ends], ends)]
+    return [
+        {"tokens": part, "start": start, "count": size}
+        for part, start, size in zip(parts, starts, sizes)
+    ]
+
+
 def _tokens(paragraph: Paragraph, split: bool) -> list[dict[str, Any]]:
     output = paragraph.unit.output.with_fallback()
     tokens: list[dict[str, Any]] = []
     page = paragraph.unit.meta["page"]
     for run in output.iter_runs():
-        style: dict[str, Any] = {}
+        style: dict[str, Any] = dict(paragraph.whole)
         for span in run.spans:
             style.update(span.data)
         if (link := style.pop("link", None)) is not None:
             style["tracer"] = f"{TRACER}link/{page}/{link}"
         if run.placeholder is not None:
             data = run.placeholder.data
+            if "shown" in data:
+                tokens.append({"shown": True})
+                continue
             if "note" in data:
                 tokens.append({**style, "text": data["note"], "raised": 1, "note": True})
                 continue
@@ -228,6 +257,15 @@ def _alignment(block: Block, page: PageLayout, columns: list[tuple[float, float]
             and lines[0].x0 - walls[0] > 0.8 * size
         ):
             return "center"
+    column = next(((x0, x1) for x0, x1 in columns if x0 - 6 < block.box.cx < x1 + 6), None)
+    left, right = column or (0.0, page.width)
+    middles = ((left + right) / 2, page.width / 2)
+    if block.role in ("title", "caption") and block.table is None:
+        # Equal margins on both sides, too exact and too wide for chance.
+        exact = any(all(abs(box.cx - m) < 0.15 * size for box in lines) for m in middles)
+        uneven = _spread([box.x0 for box in lines]) > 0.1 * size
+        if exact and (uneven or all(box.x0 > left + 1.2 * size for box in lines)):
+            return "center"
     if len(lines) > 1:
         lefts = [box.x0 for box in lines[1:]]
         rights = [box.x1 for box in lines[:-1]]
@@ -251,13 +289,9 @@ def _alignment(block: Block, page: PageLayout, columns: list[tuple[float, float]
         if sum(abs(box.x1 - peer.x1) < 1.5 for peer in peers) >= max(1, len(peers) // 4):
             return "right"
         return "center" if peers and block.row == 0 else "left"
-    column = next(((x0, x1) for x0, x1 in columns if x0 - 6 < box.cx < x1 + 6), None)
-    left, right = column or (0.0, page.width)
     if box.width > 0.8 * (right - left):
         return "left"
-    if abs(box.cx - (left + right) / 2) < 0.012 * page.width and box.x0 > left + 2 * size:
-        return "center"
-    if abs(box.cx - page.width / 2) < 0.012 * page.width and box.x0 > left + 2 * size:
+    if box.x0 > left + 2 * size and any(abs(box.cx - m) < 0.012 * page.width for m in middles):
         return "center"
     if abs(box.x1 - right) < 1.5 and box.x0 > (left + right) / 2:
         return "right"

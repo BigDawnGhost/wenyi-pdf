@@ -18,6 +18,7 @@ from pikepdf import Array, Dictionary, Name
 from .blocks import PageLayout
 from .geometry import Box
 from .read import Glyph, Matrix, Page, Rule
+from .text import Word
 from .typeset import TRACER, Typeset, font_folder, typeset
 from .units import Object, Paragraph
 from .write import StreamMismatch, inverse, overlay, remove
@@ -146,11 +147,25 @@ def _to_remove(page: Page, paragraphs: list[Paragraph]) -> tuple[list[Glyph], li
                         glyphs.update((id(glyph), glyph) for glyph in word.glyphs)
                         if word.underline is not None:
                             rules[id(word.underline)] = word.underline
+                        if word.formula:  # The bar of a root or fraction goes with it.
+                            for rule in page.rules:
+                                if rule.alone and _bar_of(rule, word):
+                                    rules[id(rule)] = rule
                     for row in (-1, 0, 1):
                         for glyph in spaces.get(round(line.y) + row, ()):
                             if line.box.x0 - 1 < glyph.x < line.box.x1 + line.size:
                                 glyphs[id(glyph)] = glyph
     return list(glyphs.values()), list(rules.values())
+
+
+def _bar_of(rule: Rule, word: Word) -> bool:
+    box = word.box
+    return (
+        rule.horizontal
+        and rule.box.width < 8 * word.size
+        and box.y0 - 0.35 * word.size < rule.box.cy < box.y1 + 0.2 * word.size
+        and rule.box.x_overlap(box.grow(0.3 * word.size)) > 0
+    )
 
 
 # Objects and links -----------------------------------------------------------------------------
@@ -170,14 +185,32 @@ def _tracers(layer: pikepdf.Page, height: float) -> list[tuple[str, Box]]:
 def _object_forms(
     pdf: pikepdf.Pdf, target: pikepdf.Page, page: Page, objects: dict[str, Object]
 ) -> dict[str, Any]:
-    """Make a form of every object: the page showing only the objects, clipped to one of them."""
-    wanted = {id(glyph) for item in objects.values() for glyph in item.glyphs}
-    copy = pikepdf.Page(pdf.make_indirect(Dictionary(target.obj)))
-    remove(pdf, copy, page, [glyph for glyph in page.glyphs if id(glyph) not in wanted])
-    whole = copy.as_form_xobject()
+    """Make a form of every object: the page without other text, clipped to that object.
+
+    Formulas in neighbouring lines reach into each other, so they must not share a copy.
+    """
+    copies: list[list[Object]] = []
+    copy_of: dict[str, int] = {}
+    for name, item in objects.items():
+        ink = _ink(item)
+        for number, members in enumerate(copies):
+            if all(ink.overlap(_ink(other)) == 0 for other in members):
+                break
+        else:
+            number = len(copies)
+            copies.append([])
+        copies[number].append(item)
+        copy_of[name] = number
+    wholes = []
+    for members in copies:
+        wanted = {id(glyph) for item in members for glyph in item.glyphs}
+        copy = pikepdf.Page(pdf.make_indirect(Dictionary(target.obj)))
+        remove(pdf, copy, page, [glyph for glyph in page.glyphs if id(glyph) not in wanted])
+        wholes.append(copy.as_form_xobject())
     back = inverse(page.matrix)
     forms = {}
     for name, item in objects.items():
+        whole = wholes[copy_of[name]]
         ink = _ink(item)
         corners = [
             apply_matrix_pt(back, (x, page.height - y))

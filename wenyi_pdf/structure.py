@@ -15,6 +15,7 @@ from .blocks import (
     split_paragraphs,
     without_marker,
 )
+from .formulas import mark_formulas
 from .geometry import Box, union
 from .layout import Region
 from .read import Page
@@ -100,7 +101,10 @@ def structure_page(page: Page, regions: Sequence[Region]) -> PageLayout:
     ordered.sort(key=lambda item: item[0])
     blocks = [block for _, block in ordered]
     for lines in _gather(loose):
-        _insert(blocks, _block("unknown", lines, page.index, ""))
+        block = _block("unknown", lines, page.index, "")
+        if sum(len(w.glyphs) for w in block.words if w.formula) > 0.5 * len(block.text):
+            block.become("formula", "mostly mathematics, outside every region")
+        _insert(blocks, block)
     return PageLayout(
         index=page.index,
         width=page.width,
@@ -139,8 +143,10 @@ def _entries(lines: list[Line]) -> list[tuple[bool, list[Line]]]:
         if numbered:
             words = words[:-1]
         # "Chapter 1" or "2.1" before a tab is a piece of its own and starts an entry.
-        stop = 0
+        stop = int(len(words) > 1 and bool(_ENTRY_NUMBER.match(words[0].text)))
         for index, (left, right) in enumerate(zip(words, words[1:]), 1):
+            if stop:
+                break
             gap = (right.box.x0 - left.box.x1) / line.size
             shared = sum(abs(right.box.x0 - start) < 1 for start in starts) > 1
             if gap > 0.7 or (gap > 0.3 and shared):
@@ -184,6 +190,8 @@ def _block(role: str, lines: list[Line], page: int, label: str) -> Block:
     marker = None
     if role in ("body", "footnote", "note", "cell", "unknown"):
         marker, lines = without_marker(lines, note=role == "footnote")
+    if role not in ("formula", "code", "figure_text", "page_number"):
+        lines = mark_formulas(lines)
     return Block(role, lines, page, label, marker=marker)
 
 
@@ -240,6 +248,7 @@ def _assign(
         else:
             members[id(best)].append(word)
     # The model's boxes cut words off at their edges. Words that go on on the same line belong in.
+    loose = _next_lines(texts, members, loose)
     changed = True
     while changed and loose:
         changed = False
@@ -258,6 +267,39 @@ def _assign(
                     loose.remove(word)
                     changed = True
     return members, loose
+
+
+def _next_lines(
+    texts: list[Region], members: dict[int, list[Word]], loose: list[Word]
+) -> list[Word]:
+    """Take in a line right above or below a region that keeps the region's pitch and width."""
+    for region in texts:
+        if ROLES[region.label] not in ("body", "toc", "reference", "footnote"):
+            continue
+        for _ in range(3):
+            own = lines_of(members[id(region)])
+            if len(own) < 3 or not loose:
+                break
+            pitches = sorted(b.y - a.y for a, b in zip(own, own[1:]))
+            pitch, size = pitches[len(pitches) // 2], own[0].size
+            box = union(line.box for line in own)
+            taken = []
+            for edge, sign in ((own[0], -1), (own[-1], 1)):
+                row = [
+                    word
+                    for word in loose
+                    if abs((word.y - edge.y) * sign - pitch) < 0.25 * pitch
+                    and abs(word.size - edge.size) < 0.1 * size
+                    and box.x0 - size < word.box.x0
+                    and word.box.x1 < box.x1 + size
+                ]
+                if row:
+                    taken += row
+            if not taken:
+                break
+            members[id(region)] += taken
+            loose = [word for word in loose if not any(word is other for other in taken)]
+    return loose
 
 
 def _gather(words: list[Word]) -> list[list[Line]]:
@@ -310,6 +352,8 @@ _CAPTION = re.compile(
     r"[A-Z]?\s?\d*(?:[.\-–]\d+)*[A-Za-z]?\s*(?:[.:：|–—-]|$|(?=[A-Z\u2e80-\u9fff]))",
     re.I,
 )
+_ENTRY_NUMBER = re.compile(r"^(?:\d{1,3}|[A-Z])(?:\.\d{1,3})*\.?$")
+_FINAL = re.compile(r"[.!?。！？][\"'”’)\]]*$")
 _ROMAN = re.compile(r"^[ivxlcdm]+$", re.I)
 _PAGE_NUMBER = re.compile(
     r"^(?:page|p\.|第)?\s*[-–—]?\s*(\d{1,4}|[ivxlc]{1,7})\s*[-–—]?\s*(?:页|頁)?$", re.I
@@ -342,13 +386,16 @@ def _running_heads(pages: list[PageLayout]) -> None:
     """Text that comes back at the same height; only its digits may change from page to page."""
     places: dict[tuple[str, bool], dict[int, tuple[Block, float]]] = defaultdict(dict)
     for page in pages:
+        boxes = [block.box for block in page.blocks]
         for block in page.blocks:
-            if len(block.lines) > 2 or block.role in ("cell", "number_cell", "formula"):
+            if len(block.lines) > 2 or block.role in ("cell", "number_cell", "formula", "toc"):
                 continue
             if _CAPTION.match(block.text):
                 continue
             box = block.box
-            top, bottom = box.y1 < 0.12 * page.height, box.y0 > 0.88 * page.height
+            # Margins differ; what counts is that at most one more row stands further out.
+            top = box.y1 < 0.3 * page.height and _rows_beyond(boxes, box, -1) <= 1
+            bottom = box.y0 > 0.7 * page.height and _rows_beyond(boxes, box, 1) <= 1
             if not top and not bottom:
                 continue
             text = block.text.strip()
@@ -362,6 +409,22 @@ def _running_heads(pages: list[PageLayout]) -> None:
         if len(found) >= 2 and max(heights) - min(heights) < 12:
             for block, _ in found.values():
                 block.become("header" if top else "footer", f"repeated on {len(found)} pages")
+
+
+def _rows_beyond(boxes: list[Box], box: Box, side: int) -> int:
+    """How many rows of text stand between a block and the edge of the page."""
+    heights = [
+        other.cy
+        for other in boxes
+        if (other.y1 <= box.y0 + 1 if side < 0 else other.y0 >= box.y1 - 1)
+    ]
+    rows = 0
+    last = None
+    for y in sorted(heights):
+        if last is None or y - last > 6:
+            rows += 1
+            last = y
+    return rows
 
 
 def _captions(pages: list[PageLayout]) -> None:
@@ -436,8 +499,11 @@ def _footnotes(pages: list[PageLayout], body: tuple[str, float, str]) -> None:
 def _join_paragraphs(pages: list[PageLayout]) -> None:
     last: Block | None = None
     interrupted = False
+    shown: list[Block] = []  # Displayed formulas since the last text.
     for page in pages:
         for block in page.blocks:
+            if block.role == "formula":
+                shown.append(block)
             if block.role in ASIDE or block.role == "unknown":
                 continue
             if block.role != "body":
@@ -445,20 +511,47 @@ def _join_paragraphs(pages: list[PageLayout]) -> None:
                 if block.role == "title":
                     last = None
                 continue
-            if last is not None and not interrupted and _goes_on(last, block):
-                last.after, block.before = block, last
-            last, interrupted = block, False
+            if last is not None and not interrupted:
+                if shown and shown[-1].page == block.page == last.page:
+                    # "Put (formula) where x is ..." is one sentence.
+                    start = block.text.lstrip()[:1]
+                    if start.islower() and block.marker is None and not _FINAL.search(last.text):
+                        last.after, block.before, block.shown = block, last, shown
+                elif _goes_on(last, block):
+                    last.after, block.before = block, last
+            last, interrupted, shown = block, False, []
+
+
+def _justified(block: Block) -> bool:
+    """Whether all lines but the last reach the same right edge."""
+    edges = [line.box.x1 for line in block.lines[:-1]]
+    return len(edges) >= 2 and max(edges) - min(edges) < 0.15 * block.look.size
+
+
+def _starts_plain(block: Block) -> bool:
+    first, look = block.lines[0].words[0], block.look
+    return first.font.bold == look.font.bold and first.font.italic == look.font.italic
 
 
 def _goes_on(first: Block, second: Block) -> bool:
     if second.marker is not None or second.page - first.page > 1:
         return False
+    if second.words[0].font.bold and not second.look.font.bold and not first.look.font.bold:
+        return False  # "Proposition 3.3" begins something, whatever the sentence before lacks.
     if abs(first.look.size - second.look.size) > 0.06 * first.look.size:
         return False
     moved = second.page != first.page or second.box.y0 < first.box.y0
     end, start = first.text.rstrip(), second.text.lstrip()
     if ENDING.search(end):
-        return False
+        # In justified text the last line of a paragraph is hardly ever a full one.
+        return (
+            moved
+            and _justified(first)
+            and first.lines[-1].box.x1 > first.box.x1 - 0.15 * first.look.size
+            and second.lines[0].box.x0 < second.box.x0 + 0.5 * second.look.size
+            and _starts_plain(second)
+            and first.look.signature == second.look.signature
+        )
     if start[:1].islower() or end.endswith("-"):
         return True
     full = first.lines[-1].box.width > 0.8 * first.box.width and len(first.lines) > 1

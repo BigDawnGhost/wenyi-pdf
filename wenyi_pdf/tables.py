@@ -14,6 +14,7 @@ from .read import Glyph, Rule
 from .text import Line, Word, lines_of
 
 NUMBER = re.compile(r"^[\s\d.,:;%‰$€£¥#°+\-–−—()\[\]<>=≤≥≈~±×*/†‡|]*$")
+MISSING = {"na", "n/a", "n.a.", "nil", "—", "–", "-", "...", "…", "x"}
 _LEADER = re.compile(r"^[.·…_]{2,}$|^\.$")
 
 
@@ -55,21 +56,32 @@ class Cell:
 
 
 def cells_of(box: Box, words: list[Word], rules: list[Rule]) -> list[Cell]:
-    words = without_leaders(words)
+    every, words = words, without_leaders(words)
     if not words:
         return []
-    inside = [rule for rule in rules if box.grow(4).overlap(rule.box.grow(0.5)) > 0]
+    kept = {id(glyph) for word in words for glyph in word.glyphs}
+    # Dots lead from the end of a cell to its figure: the baseline ends a row.
+    led = {round(g.y) for word in every for g in word.glyphs if id(g) not in kept}
+    # A line under a figure marks a sum, or the word itself; it does not part two rows.
+    under = {id(word.underline) for word in words}
+    under |= {id(rule) for rule in rules if _marks_sum(rule, words)}
+    inside = [
+        rule
+        for rule in rules
+        if id(rule) not in under and box.grow(4).overlap(rule.box.grow(0.5)) > 0
+    ]
     level = [rule.box for rule in inside if rule.horizontal]
     upright = [rule.box for rule in inside if not rule.horizontal]
     segments = _segments(words, upright)
     columns = _columns(segments, upright, box)
     bands = _bands(segments, columns, level)
-    ruled = len({band for band in bands.values()}) >= 3
+    bands_found = len(set(bands.values()))
+    ruled = bands_found >= 3 and not led
     cells: list[Cell] = []
     row = 0
     for band in sorted(set(bands.values())):
         members = [segment for segment in segments if bands[segment] == band]
-        for group in _rows(members, columns, ruled):
+        for group in _rows(members, columns, ruled, led):
             for column in sorted({segment.column for segment in group}):
                 own = [segment for segment in group if segment.column == column]
                 own.sort(key=lambda segment: (segment.y, segment.x0))
@@ -77,6 +89,25 @@ def cells_of(box: Box, words: list[Word], rules: list[Rule]) -> list[Cell]:
             row += 1
     _give_room(cells, columns, level, box)
     return cells
+
+
+def _marks_sum(rule: Rule, words: list[Word]) -> bool:
+    """Whether the rule is about as wide as the one figure right above it."""
+    if not rule.horizontal:
+        return False
+    above = [
+        word
+        for word in words
+        if word.box.x_overlap(rule.box) > 0.5 * word.box.width
+        and -0.1 * word.size < rule.box.cy - word.y < 0.45 * word.size
+    ]
+    if not above or not all(NUMBER.match(word.text) for word in above):
+        return False
+    size = above[0].size
+    return (
+        rule.box.width
+        < max(word.box.x1 for word in above) - min(word.box.x0 for word in above) + 2 * size
+    )
 
 
 def without_leaders(words: list[Word]) -> list[Word]:
@@ -244,7 +275,7 @@ def _bands(
 
 
 def _rows(
-    segments: list[Segment], columns: list[tuple[float, float]], ruled: bool
+    segments: list[Segment], columns: list[tuple[float, float]], ruled: bool, led: set[int]
 ) -> list[list[Segment]]:
     """Cut one band into rows, keeping the lines of a wrapped cell together."""
     baselines: list[list[Segment]] = []
@@ -260,7 +291,8 @@ def _rows(
     pitch = statistics.median(b[0].y - a[0].y for a, b in zip(baselines, baselines[1:]))
     rows = [list(baselines[0])]
     for above, below in zip(baselines, baselines[1:]):
-        if _continues(above, below, rows[-1], columns, pitch):
+        ended = any(abs(above[0].y - y) < 1.5 for y in led)
+        if not ended and _continues(above, below, rows[-1], columns, pitch):
             rows[-1].extend(below)
         else:
             rows.append(list(below))
@@ -269,6 +301,9 @@ def _rows(
 
 def _is_grid(baselines: list[list[Segment]]) -> bool:
     """Rows of numbers need no rules between them."""
+    figures = [{s.column for s in line if _is_figure(s)} for line in baselines]
+    if any(a & b for a, b in zip(figures, figures[1:])):
+        return True
     if len(baselines) < 3:
         return False
     numbers = sum(
@@ -286,23 +321,40 @@ def _continues(
     columns: list[tuple[float, float]],
     pitch: float,
 ) -> bool:
+    """Whether the baseline ``below`` goes on with the wrapped cells of the row above it."""
     size = below[0].size
     distance = below[0].y - above[0].y
     if distance > max(1.75 * size, 1.4 * pitch):
         return False
     filled = {segment.column for segment in row}
     here = {segment.column for segment in below}
+    figures = {segment.column for segment in row if _is_figure(segment)}
+    if any(_is_figure(segment) and segment.column in figures for segment in below):
+        return False  # Two figures below each other belong to two rows.
     if 0 not in here and 0 in filled and here < filled:
         return True
+    stubs = [s for s in row if s.column == 0], [s for s in below if s.column == 0]
+    if all(stubs) and len(here) > 1:
+        room = columns[0][1] - stubs[0][-1].x1 - 0.3 * size
+        if room > stubs[1][0].words[0].box.width + 0.5 * size:
+            return False  # The next word had room above, so that cell was finished.
     for segment in below:
         last = next((s for s in reversed(above) if s.column == segment.column), None)
-        if last is None:
+        if last is None or _is_figure(last):
             continue
         x0, x1 = columns[segment.column]
         wide = last.x1 - x0 > 0.55 * (x1 - x0)
         if segment.text[:1].islower() and wide and not ENDING.search(last.text):
             return True
     return False
+
+
+def _is_figure(segment: Segment) -> bool:
+    text = segment.text
+    if text.casefold() in MISSING:
+        return True
+    text = re.sub(r"^[a-z](?=\d)|(?<=\d)[a-z]$", "", text)  # The mark of a note, as in "e88,000".
+    return bool(NUMBER.match(text)) and any(map(str.isdigit, text))
 
 
 def _lines(segments: list[Segment]) -> list[Line]:

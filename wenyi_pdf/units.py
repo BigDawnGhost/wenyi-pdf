@@ -43,6 +43,9 @@ class Paragraph:
     look: Look
     role: str
     places: list[list[Block]]  # For every copy, the blocks its text runs through.
+    whole: dict[str, Any] = field(
+        default_factory=dict
+    )  # What holds for all of it: link, underline.
     objects: dict[str, Object] = field(default_factory=dict)
 
 
@@ -59,7 +62,7 @@ def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
             while chain[-1].after is not None:
                 chain.append(chain[-1].after)
             name = f"{page.index + 1}.{index}"
-            text, objects = _rich(chain, name, vocabulary)
+            text, objects, look, whole = _rich(chain, name, vocabulary)
             if not _LETTER.search(text.text) or CODE.match(text.text):
                 continue
             if block.role in ("header", "footer"):
@@ -69,7 +72,7 @@ def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
                     continue
             group = "text" if block.table is None else f"table {page.index + 1}.{block.table}"
             unit = wy.Unit(text, {"page": page.index + 1}, id=name, group=group, role=block.role)
-            paragraph = Paragraph(unit, block.look, block.role, [chain], objects)
+            paragraph = Paragraph(unit, look, block.role, [chain], whole, objects)
             found.append(paragraph)
             if block.role in ("header", "footer"):
                 heads[block.role, text.text] = paragraph
@@ -92,8 +95,15 @@ def _vocabulary(pages: list[PageLayout]) -> Counter[str]:
 
 def _rich(
     chain: list[Block], name: str, vocabulary: Counter[str]
-) -> tuple[wy.RichText, dict[str, Object]]:
-    base = chain[0].look
+) -> tuple[wy.RichText, dict[str, Object], Look, dict[str, Any]]:
+    base = Block(chain[0].role, [line for block in chain for line in block.lines], 0).look
+    words = [word for block in chain for word in block.words if not word.formula]
+    # A contents entry is one link from end to end; that is no style of single words.
+    whole: dict[str, Any] = {}
+    if words and all(word.link is not None and word.link == words[0].link for word in words):
+        whole["link"] = words[0].link
+    if words and all(word.underline is not None for word in words):
+        whole["underline"] = True
     objects: dict[str, Object] = {}
     pieces: list[tuple[str, dict[str, Any], Any]] = []  # Text, style, object.
 
@@ -105,10 +115,15 @@ def _rich(
 
     previous: Word | None = None
     for block in chain:
+        if block.shown:
+            hint = " ".join(formula.text for formula in block.shown).replace("\ufffd", "?")
+            pieces.append(("", {}, ({"shown": True}, hint[:60], False)))
+            previous = None
         for line in block.lines:
             for words, formula in _formula_runs(line):
                 first = words[0]
                 style = {} if formula else _style(first, base)
+                style = {key: value for key, value in style.items() if whole.get(key) != value}
                 if previous is not None:
                     _separate(pieces, add, previous, first, line, style, vocabulary)
                 if formula:
@@ -137,14 +152,14 @@ def _rich(
             builder.text(text)
         if style:
             builder.close()
-    return builder.build(), objects
+    return builder.build(), objects, base, whole
 
 
 def _formula_runs(line: Line) -> Iterable[tuple[list[Word], bool]]:
     run: list[Word] = []
     for word in line.words:
         if word.formula:
-            if run and word.box.x0 - run[-1].box.x1 > 0.5 * line.size:
+            if run and word.box.x0 - run[-1].box.x1 > 1.2 * line.size:
                 yield run, True
                 run = []
             run.append(word)
@@ -160,6 +175,8 @@ def _formula_runs(line: Line) -> Iterable[tuple[list[Word], bool]]:
 def _style(word: Word, base: Look) -> dict[str, Any]:
     """How the word differs from its paragraph, as plain data."""
     style: dict[str, Any] = {}
+    if len(word.text) == 1 and word.text in ",.;:" and word.link is None:
+        return style  # Too small to look like anything; formulas lend it their font.
     if word.font.bold != base.font.bold:
         style["bold"] = word.font.bold
     if word.font.italic != base.font.italic:
@@ -176,7 +193,7 @@ def _style(word: Word, base: Look) -> dict[str, Any]:
 def _raised(word: Word, line: Line) -> int:
     """1 for a superscript, -1 for a subscript, 0 for text on the baseline."""
     if word.size > 0.85 * line.size:
-        return 0
+        return int(word.y < line.y - 0.2 * line.size and len(word.text) <= 6)
     if word.y < line.y - 0.12 * line.size:
         return 1
     return -1 if word.y > line.y + 0.05 * line.size else 0

@@ -30,6 +30,11 @@ class Word:
     def unreadable(self) -> bool:
         return UNREADABLE in self.text
 
+    @property
+    def hangs(self) -> bool:
+        """A large sign such as a sum or a root, drawn down from its origin."""
+        return self.font.math and self.box.cy > self.y and self.box.height > 0.5 * self.size
+
 
 @dataclass(eq=False)
 class Line:
@@ -45,9 +50,9 @@ class Line:
         for word in self.words:
             weights[round(word.size, 1)] += len(word.glyphs)
         self.size = weights.most_common(1)[0][0]
-        self.y = statistics.median(
-            [word.y for word in self.words if abs(word.size - self.size) < 0.1 * self.size + 0.1]
-        )
+        near = [w for w in self.words if abs(w.size - self.size) < 0.1 * self.size + 0.1]
+        level = [word for word in near if not word.hangs] or near
+        self.y = statistics.median(word.y for word in level)
 
     @property
     def text(self) -> str:
@@ -111,14 +116,25 @@ def lines_of(words: Sequence[Word], *, gap: float | None = None) -> list[Line]:
     usual = statistics.median(word.size for word in words for _ in word.glyphs)
     rows: list[list[Word]] = []
     small: list[Word] = []
+    hanging: list[Word] = []
     for word in sorted(words, key=lambda item: item.y):
-        if word.size < 0.8 * usual and len(word.text) <= 6:
+        if word.hangs:
+            hanging.append(word)
+        elif word.size < 0.8 * usual and len(word.text) <= 6:
             small.append(word)  # Perhaps raised or lowered; it joins the line it touches.
         elif rows and abs(word.y - rows[-1][-1].y) < 0.35 * min(word.size, rows[-1][-1].size):
             rows[-1].append(word)
         else:
             rows.append([word])
     loose: list[Word] = []
+    for word in hanging:
+        # A large sign stands around the baseline of its line, not on it.
+        around = [row for row in rows if word.box.y0 < _level(row) < word.box.y1]
+        best = min(around, key=lambda row: abs(_level(row) - word.box.cy), default=None)
+        if best is None:
+            loose.append(word)
+        else:
+            best.append(word)
     for word in small:
         best = max(rows, key=lambda row: _touch(word, row), default=None)
         if best is not None and _touch(word, best) > 0.4 * word.box.height:
@@ -127,7 +143,7 @@ def lines_of(words: Sequence[Word], *, gap: float | None = None) -> list[Line]:
             loose.append(word)
     for word in loose:
         rows.append([word])
-    rows = _join_level(rows)
+    rows = _join_raised(_join_level(rows))
     lines: list[Line] = []
     for row in rows:
         row.sort(key=lambda word: word.box.x0)
@@ -141,6 +157,10 @@ def lines_of(words: Sequence[Word], *, gap: float | None = None) -> list[Line]:
     return sorted(lines, key=lambda line: (round(line.y), line.box.x0))
 
 
+def _level(row: list[Word]) -> float:
+    return statistics.median([word.y for word in row if not word.hangs] or [word.y for word in row])
+
+
 def _touch(word: Word, row: list[Word]) -> float:
     """How far a small word reaches into a row, if it stands next to one of the row's words."""
     near = [
@@ -149,6 +169,37 @@ def _touch(word: Word, row: list[Word]) -> float:
         if other.box.x0 - word.size < word.box.x1 and word.box.x0 < other.box.x1 + 3 * word.size
     ]
     return max((word.box.y_overlap(other.box) for other in near), default=0.0)
+
+
+def _join_raised(rows: list[list[Word]]) -> list[list[Word]]:
+    """Some fonts raise the number of a note without making it smaller. Put it into its line."""
+    kept = list(rows)
+    for row in sorted(rows, key=len):
+        if len(row) > 3 or any(len(word.text) > 6 for word in row):
+            continue
+        signs = all(word.font.math for word in row)  # Large signs have a baseline of their own.
+        for other in kept:
+            if len(other) <= len(row):
+                continue
+            shift = abs(row[0].y - statistics.median(word.y for word in other))
+            if (signs or shift < 0.6 * row[0].size) and all(
+                _beside(word, [*other, *row]) for word in row
+            ):
+                other.extend(row)
+                kept.remove(row)
+                break
+    return kept
+
+
+def _beside(word: Word, row: list[Word]) -> bool:
+    return any(
+        other is not word
+        and other.box.y_overlap(word.box) > 0.4 * min(word.box.height, other.box.height)
+        and -0.1 * word.size
+        < max(word.box.x0 - other.box.x1, other.box.x0 - word.box.x1)
+        < 0.5 * word.size
+        for other in row
+    )
 
 
 def _join_level(rows: list[list[Word]]) -> list[list[Word]]:
