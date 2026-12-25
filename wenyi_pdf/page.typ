@@ -5,6 +5,7 @@
 #set text(top-edge: 0.88em, bottom-edge: -0.12em, fallback: false, lang: data.lang, region: data.region)
 
 #let token(item, size, unit) = {
+  if "gap" in item { return h(item.gap * size, weak: true) }
   if "object" in item {
     let scale = size / (item.size * 1pt)
     // The link is only a tracer: the writer finds the rectangle and prints the object there.
@@ -62,6 +63,8 @@
     let middle = calc.quo(low + high, 2)
     if fits(middle, false) { low = middle } else { high = middle }
   }
+  // A comma may not begin the next frame: it takes the word or formula before it along.
+  while low > 1 and tokens.at(low).at("sticks", default: false) { low -= 1 }
   low
 }
 

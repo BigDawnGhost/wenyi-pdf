@@ -9,14 +9,17 @@ requires-python = ">=3.10"
 dependencies = [
     "wenyi-core>=1.11",
     "pdfminer.six>=20260107",
-    "pikepdf>=10.19",
+    "pikepdf>=10",
     "pypdfium2>=5.16",
-    "onnxruntime>=1.23",
+    "onnxruntime>=1.20",
     "numpy>=2",
     "pillow>=11",
     "typst>=0.15",
     "fonttools>=4.60",
 ]
+
+[project.optional-dependencies]
+desktop = ["keyring>=25"]
 
 [project.scripts]
 wenyi-pdf = "wenyi_pdf.cli:main"
@@ -38,3 +41,4 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]

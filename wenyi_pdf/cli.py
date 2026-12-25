@@ -32,6 +32,11 @@ def main() -> None:
     make.add_argument("--genre", default="academic", choices=["academic", "literary"])
     group = make.add_mutually_exclusive_group(required=True)
     group.add_argument("--model", help='a model for Wenyi, such as "deepseek"; requests cost money')
+    group.add_argument(
+        "--desktop",
+        metavar="MODEL",
+        help="the same with the key saved in Wenyi Desktop, and with thinking off",
+    )
     group.add_argument("--texts", type=Path, help="take the translations from a JSON file")
     group.add_argument("--pretend", action="store_true", help="fill in placeholder text, offline")
     options = parser.parse_args()
@@ -63,9 +68,15 @@ def main() -> None:
     else:
         import wenyi_core as wy
 
+        from .desktop import desktop_model
         from .pretend import pretend_model
 
-        model = pretend_model() if options.pretend else options.model
+        if options.pretend:
+            model = pretend_model()
+        elif options.desktop:
+            model = desktop_model(options.desktop, options.desktop)
+        else:
+            model = options.model
         engine = wy.Engine(
             model, options.source_language, options.target_language, genre=options.genre
         )

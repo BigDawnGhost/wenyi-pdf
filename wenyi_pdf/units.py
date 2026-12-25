@@ -11,6 +11,7 @@ from typing import Any
 import wenyi_core as wy
 
 from .blocks import TRANSLATED, Block, Look, PageLayout
+from .formulas import OPERATOR
 from .geometry import Box, union
 from .read import Glyph
 from .text import Line, Word, has_space, is_wide
@@ -21,6 +22,7 @@ _LOWERED = str.maketrans("0123456789+-=()", "₀₁₂₃₄₅₆₇₈₉₊�
 _LETTER = re.compile(r"[^\W\d_]")
 # Words the translator should see in a table, but names of things stay as they are.
 CODE = re.compile(r"^(?=.*\d)[A-Z0-9][A-Z0-9/._-]*$")
+_RELATION = re.compile(r"[=<>≤≥≡≍≈≃≅∼∝∈⊂⊆→↦⇒⇔↪]$")
 
 
 @dataclass(eq=False)
@@ -33,6 +35,7 @@ class Object:
     box: Box
     y: float  # Baseline.
     size: float
+    gap: float = 0.0  # Space before it, if a line may break there inside a formula.
 
 
 @dataclass(eq=False)
@@ -46,7 +49,7 @@ class Paragraph:
     whole: dict[str, Any] = field(
         default_factory=dict
     )  # What holds for all of it: link, underline.
-    objects: dict[str, Object] = field(default_factory=dict)
+    objects: dict[str, list[Object]] = field(default_factory=dict)  # Formulas, in pieces.
 
 
 def paragraphs_of(pages: Iterable[PageLayout]) -> list[Paragraph]:
@@ -95,16 +98,17 @@ def _vocabulary(pages: list[PageLayout]) -> Counter[str]:
 
 def _rich(
     chain: list[Block], name: str, vocabulary: Counter[str]
-) -> tuple[wy.RichText, dict[str, Object], Look, dict[str, Any]]:
+) -> tuple[wy.RichText, dict[str, list[Object]], Look, dict[str, Any]]:
     base = Block(chain[0].role, [line for block in chain for line in block.lines], 0).look
     words = [word for block in chain for word in block.words if not word.formula]
     # A contents entry is one link from end to end; that is no style of single words.
     whole: dict[str, Any] = {}
-    if words and all(word.link is not None and word.link == words[0].link for word in words):
-        whole["link"] = words[0].link
+    if len({block.page for block in chain}) == 1 and words and words[0].link is not None:
+        if all(word.link == words[0].link for word in words):
+            whole["link"] = f"{chain[0].page + 1}/{words[0].link}"
     if words and all(word.underline is not None for word in words):
         whole["underline"] = True
-    objects: dict[str, Object] = {}
+    objects: dict[str, list[Object]] = {}
     pieces: list[tuple[str, dict[str, Any], Any]] = []  # Text, style, object.
 
     def add(text: str, style: dict[str, Any]) -> None:
@@ -122,20 +126,18 @@ def _rich(
         for line in block.lines:
             for words, formula in _formula_runs(line):
                 first = words[0]
-                style = {} if formula else _style(first, base)
+                style = {} if formula else _style(first, base, block.page)
                 style = {key: value for key, value in style.items() if whole.get(key) != value}
+                if formula and previous is not None and _continues(pieces, previous, line, words):
+                    parts = objects[pieces[-1][2][0]["object"]]
+                    parts += _parts(words, line, f"{parts[0].id}.{len(parts)}", block.page, 0.28)
+                    previous = words[-1]
+                    continue
                 if previous is not None:
                     _separate(pieces, add, previous, first, line, style, vocabulary)
                 if formula:
                     key = f"{name}/{len(objects)}"
-                    objects[key] = Object(
-                        key,
-                        block.page,
-                        [glyph for word in words for glyph in word.glyphs],
-                        union(word.box for word in words),
-                        line.y,
-                        line.size,
-                    )
+                    objects[key] = _parts(words, line, key, block.page)
                     hint = "".join(word.text for word in words).replace("\ufffd", "?")
                     pieces.append(("", {}, ({"object": key}, hint, False)))
                 else:
@@ -155,6 +157,38 @@ def _rich(
     return builder.build(), objects, base, whole
 
 
+def _continues(pieces: list[Any], previous: Word, line: Line, words: list[Word]) -> bool:
+    """Whether a formula goes on from the line above: it broke off next to an operator."""
+    item = pieces[-1][2] if pieces else None
+    return (
+        words[0] is line.words[0]
+        and item is not None
+        and "object" in item[0]
+        and bool(OPERATOR.search(previous.text[-1:]) or OPERATOR.match(words[0].text))
+    )
+
+
+def _parts(words: list[Word], line: Line, name: str, page: int, gap: float = 0.0) -> list[Object]:
+    """A long formula in pieces: a line may break after "=" outside of brackets."""
+    runs: list[list[Word]] = [[]]
+    long = words[-1].box.x1 - words[0].box.x0 > 7 * line.size
+    depth = 0
+    for index, word in enumerate(words):
+        runs[-1].append(word)
+        depth += sum(map(word.text.count, "([{⟨")) - sum(map(word.text.count, ")]}⟩"))
+        if long and depth == 0 and index + 1 < len(words) and _RELATION.search(word.text):
+            if words[index + 1].box.x0 - word.box.x1 > 0.15 * line.size:
+                runs.append([])
+    parts = []
+    for number, run in enumerate(runs):
+        glyphs = [glyph for word in run for glyph in word.glyphs]
+        box = union(word.box for word in run)
+        space = (box.x0 - parts[-1].box.x1) / line.size if parts else gap
+        key = f"{name}/{number}" if number else name
+        parts.append(Object(key, page, glyphs, box, line.y, line.size, space))
+    return parts
+
+
 def _formula_runs(line: Line) -> Iterable[tuple[list[Word], bool]]:
     run: list[Word] = []
     for word in line.words:
@@ -172,7 +206,7 @@ def _formula_runs(line: Line) -> Iterable[tuple[list[Word], bool]]:
         yield run, True
 
 
-def _style(word: Word, base: Look) -> dict[str, Any]:
+def _style(word: Word, base: Look, page: int) -> dict[str, Any]:
     """How the word differs from its paragraph, as plain data."""
     style: dict[str, Any] = {}
     if len(word.text) == 1 and word.text in ",.;:" and word.link is None:
@@ -186,7 +220,7 @@ def _style(word: Word, base: Look) -> dict[str, Any]:
     if word.underline is not None:
         style["underline"] = True
     if word.link is not None:
-        style["link"] = word.link
+        style["link"] = f"{page + 1}/{word.link}"  # The annotation's place in the document.
     return style
 
 

@@ -18,10 +18,9 @@ from pikepdf import Array, Dictionary, Name
 from .blocks import PageLayout
 from .geometry import Box
 from .read import Glyph, Matrix, Page, Rule
-from .text import Word
 from .typeset import TRACER, Typeset, font_folder, typeset
 from .units import Object, Paragraph
-from .write import StreamMismatch, inverse, overlay, remove
+from .write import StreamMismatch, inverse, isolate, overlay, page_resources, remove
 
 
 @dataclass
@@ -34,6 +33,7 @@ class Report:
     smaller: dict[str, float] = field(default_factory=dict)  # Below 85 % of the original size.
     lost: dict[str, list[str]] = field(default_factory=dict)  # Styles, links, objects unplaced.
     missing: dict[str, str] = field(default_factory=dict)  # Characters no font has.
+    not_printed: list[str] = field(default_factory=list)  # Formulas missing, or there twice.
     untouched_pages: dict[int, str] = field(default_factory=dict)
     stray_pixels: dict[int, int] = field(default_factory=dict)  # Changes where none belong.
 
@@ -44,6 +44,7 @@ class Report:
             ("set much smaller", self.smaller),
             ("styles or objects without a place", self.lost),
             ("characters missing in the fonts", self.missing),
+            ("formulas not printed exactly once", self.not_printed),
             ("pages left alone", self.untouched_pages),
             ("changed pixels outside the text", self.stray_pixels),
         ):
@@ -82,13 +83,39 @@ def build(
         if item.size < 0.85 * item.wanted:
             report.smaller[item.id] = round(item.size / item.wanted, 2)
     with pikepdf.open(source) as pdf, pikepdf.open(_stream(result.pdf)) as layers:
-        for page, layout in zip(read, layouts):
+        # Look at the pages as they are, before anything is cut: objects are printed from there.
+        # A sentence that runs over two pages may take its formulas along to the other one.
+        drawn = {page.index: page for page in read}
+        objects = {
+            item.id: Form(item, drawn[item.page])
+            for paragraph in chosen
+            for parts in paragraph.objects.values()
+            for item in parts
+        }
+        annotations = {
+            page.index: list(pdf.pages[page.index].obj.get("/Annots", [])) for page in read
+        }
+        for page in read:
+            own = {name: form for name, form in objects.items() if form.page is page}
+            try:
+                _object_forms(pdf, pdf.pages[page.index], page, own)
+            except StreamMismatch as error:
+                report.untouched_pages[page.index + 1] = str(error)
+        for page in read:
+            if page.index + 1 in report.untouched_pages:
+                continue
             layer = layers.pages[result.pages.index(page.index)]
             try:
-                _page(pdf, page, layout, chosen, layer)
+                _page(pdf, page, chosen, objects, annotations, layer)
             except StreamMismatch as error:
                 report.untouched_pages[page.index + 1] = str(error)
         pdf.save(target)
+    report.not_printed = [
+        name
+        for paragraph in chosen
+        for name in (item.id for parts in paragraph.objects.values() for item in parts)
+        if objects[name].printed != len(paragraph.places)
+    ]
     _compare(source, target, layouts, chosen, result, report)
     return report
 
@@ -102,32 +129,25 @@ def _stream(data: bytes) -> Any:
 def _page(
     pdf: pikepdf.Pdf,
     page: Page,
-    layout: PageLayout,
     paragraphs: list[Paragraph],
+    objects: dict[str, Form],
+    annotations: dict[int, list[Any]],
     layer: pikepdf.Page,
 ) -> None:
     target = pdf.pages[page.index]
     glyphs, rules = _to_remove(page, paragraphs)
     if not glyphs:
         return
-    objects = {
-        item.id: item
-        for paragraph in paragraphs
-        for item in paragraph.objects.values()
-        if item.page == page.index
-    }
-    # Look at the page as it was, before anything is cut: objects are printed from there.
-    sources = _object_forms(pdf, target, page, objects) if objects else {}
     remove(pdf, target, page, glyphs, rules)
     overlay(pdf, target, page, layer)
     links: list[tuple[str, Box]] = []
     for tracer, box in _tracers(layer, page.height):
         kind, _, name = tracer.partition("/")
-        if kind == "object" and name in sources:
-            _print_object(target, page, objects[name], sources[name], box)
+        if kind == "object":
+            _print_object(target, page, objects[name], box)
         elif kind == "link":
             links.append((name, box))
-    _relink(pdf, target, page, paragraphs, links)
+    _relink(pdf, target, page, paragraphs, annotations, links)
 
 
 def _to_remove(page: Page, paragraphs: list[Paragraph]) -> tuple[list[Glyph], list[Rule]]:
@@ -148,9 +168,8 @@ def _to_remove(page: Page, paragraphs: list[Paragraph]) -> tuple[list[Glyph], li
                         if word.underline is not None:
                             rules[id(word.underline)] = word.underline
                         if word.formula:  # The bar of a root or fraction goes with it.
-                            for rule in page.rules:
-                                if rule.alone and _bar_of(rule, word):
-                                    rules[id(rule)] = rule
+                            for rule in _bars(page, word.box, word.size):
+                                rules[id(rule)] = rule
                     for row in (-1, 0, 1):
                         for glyph in spaces.get(round(line.y) + row, ()):
                             if line.box.x0 - 1 < glyph.x < line.box.x1 + line.size:
@@ -158,14 +177,18 @@ def _to_remove(page: Page, paragraphs: list[Paragraph]) -> tuple[list[Glyph], li
     return list(glyphs.values()), list(rules.values())
 
 
-def _bar_of(rule: Rule, word: Word) -> bool:
-    box = word.box
-    return (
-        rule.horizontal
-        and rule.box.width < 8 * word.size
-        and box.y0 - 0.35 * word.size < rule.box.cy < box.y1 + 0.2 * word.size
-        and rule.box.x_overlap(box.grow(0.3 * word.size)) > 0
-    )
+def _bars(page: Page, box: Box, size: float) -> list[Rule]:
+    """The bars of roots and fractions in a formula."""
+    return [
+        rule
+        for rule in page.rules
+        if rule.alone
+        and rule.stream == ()
+        and rule.horizontal
+        and rule.box.width < max(8 * size, box.width + size)
+        and box.y0 - 0.35 * size < rule.box.cy < box.y1 + 0.2 * size
+        and rule.box.x_overlap(box.grow(0.3 * size)) > 0
+    ]
 
 
 # Objects and links -----------------------------------------------------------------------------
@@ -182,50 +205,50 @@ def _tracers(layer: pikepdf.Page, height: float) -> list[tuple[str, Box]]:
     return found
 
 
-def _object_forms(
-    pdf: pikepdf.Pdf, target: pikepdf.Page, page: Page, objects: dict[str, Object]
-) -> dict[str, Any]:
-    """Make a form of every object: the page without other text, clipped to that object.
+@dataclass
+class Form:
+    """An object cut out of its page, ready to be printed anywhere."""
 
-    Formulas in neighbouring lines reach into each other, so they must not share a copy.
-    """
-    copies: list[list[Object]] = []
-    copy_of: dict[str, int] = {}
-    for name, item in objects.items():
-        ink = _ink(item)
-        for number, members in enumerate(copies):
-            if all(ink.overlap(_ink(other)) == 0 for other in members):
-                break
-        else:
-            number = len(copies)
-            copies.append([])
-        copies[number].append(item)
-        copy_of[name] = number
-    wholes = []
-    for members in copies:
-        wanted = {id(glyph) for item in members for glyph in item.glyphs}
-        copy = pikepdf.Page(pdf.make_indirect(Dictionary(target.obj)))
-        remove(pdf, copy, page, [glyph for glyph in page.glyphs if id(glyph) not in wanted])
-        wholes.append(copy.as_form_xobject())
+    item: Object
+    page: Page
+    drawing: Any = None
+    printed: int = 0
+
+
+def _object_forms(
+    pdf: pikepdf.Pdf, target: pikepdf.Page, page: Page, objects: dict[str, Form]
+) -> None:
+    """Make a form of every object, whose place on the page is still that of the original."""
+    plain = [form for form in objects.values() if all(g.stream == () for g in form.item.glyphs)]
+    groups = [(form.item.glyphs, _bars(page, form.item.box, form.item.size)) for form in plain]
+    resources = pdf.make_indirect(Dictionary(page_resources(target.obj)))
+    contents = {
+        id(form): (data, resources) for form, data in zip(plain, isolate(target, page, groups))
+    }
+    for form in objects.values():
+        if id(form) not in contents:  # Its glyphs are in a form of the page: copy all of it.
+            own = {id(glyph) for glyph in form.item.glyphs}
+            copy = pikepdf.Page(pdf.make_indirect(Dictionary(target.obj)))
+            remove(pdf, copy, page, [glyph for glyph in page.glyphs if id(glyph) not in own])
+            whole = Dictionary(XObject=Dictionary(Page=copy.as_form_xobject()))
+            contents[id(form)] = (b"/Page Do", whole)
     back = inverse(page.matrix)
-    forms = {}
-    for name, item in objects.items():
-        whole = wholes[copy_of[name]]
-        ink = _ink(item)
+    for form in objects.values():
+        ink = _ink(form.item)
         corners = [
             apply_matrix_pt(back, (x, page.height - y))
             for x in (ink.x0, ink.x1)
             for y in (ink.y0, ink.y1)
         ]
         xs, ys = [p[0] for p in corners], [p[1] for p in corners]
-        forms[name] = pdf.make_stream(
-            b"/Page Do",
+        data, resources = contents[id(form)]
+        form.drawing = pdf.make_stream(
+            data,
             Type=Name.XObject,
             Subtype=Name.Form,
             BBox=Array([min(xs), min(ys), max(xs), max(ys)]),
-            Resources=Dictionary(XObject=Dictionary(Page=whole)),
+            Resources=resources,
         )
-    return forms
 
 
 def _ink(item: Object) -> Box:
@@ -238,13 +261,15 @@ def _ink(item: Object) -> Box:
     )
 
 
-def _print_object(target: pikepdf.Page, page: Page, item: Object, form: Any, box: Box) -> None:
+def _print_object(target: pikepdf.Page, page: Page, form: Form, box: Box) -> None:
+    item = form.item
     scale = box.width / item.box.width if item.box.width else 1.0
-    old = (item.box.x0, page.height - item.box.y1)
+    old = (item.box.x0, form.page.height - item.box.y1)
     new = (box.x0, page.height - box.y1)
     move: Matrix = (scale, 0, 0, scale, new[0] - scale * old[0], new[1] - scale * old[1])
-    matrix = mult_matrix(mult_matrix(page.matrix, move), inverse(page.matrix))
-    name = target.add_resource(form, Name.XObject, prefix="WenyiObject")
+    matrix = mult_matrix(mult_matrix(form.page.matrix, move), inverse(page.matrix))
+    form.printed += 1
+    name = target.add_resource(form.drawing, Name.XObject, prefix="WenyiObject")
     numbers = " ".join(f"{value:.6f}" for value in matrix)
     target.contents_add(f"\nq {numbers} cm {name} Do Q\n".encode())
 
@@ -254,6 +279,7 @@ def _relink(
     target: pikepdf.Page,
     page: Page,
     paragraphs: list[Paragraph],
+    annotations: dict[int, list[Any]],
     links: list[tuple[str, Box]],
 ) -> None:
     """Move link annotations from the old words to the new ones."""
@@ -268,18 +294,15 @@ def _relink(
     }
     if not gone and not links:
         return
-    annotations = list(target.obj.get("/Annots", []))
-    kept = [item for index, item in enumerate(annotations) if index not in gone]
+    kept = [item for index, item in enumerate(annotations[page.index]) if index not in gone]
     back = inverse(page.matrix)
     for name, box in links:
         number, _, index = name.partition("/")
-        if int(number) != page.index + 1 or int(index) >= len(annotations):
-            continue
-        old = annotations[int(index)]
+        old = annotations[int(number) - 1][int(index)]
         entries = {
             k: v
             for k, v in old.items()
-            if k not in ("/Rect", "/QuadPoints", "/AP", "/StructParent")
+            if k not in ("/Rect", "/QuadPoints", "/AP", "/StructParent", "/P")
         }
         a = apply_matrix_pt(back, (box.x0, page.height - box.y1))
         b = apply_matrix_pt(back, (box.x1, page.height - box.y0))

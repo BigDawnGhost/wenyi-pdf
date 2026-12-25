@@ -130,7 +130,8 @@ def _describe(font: Any) -> Font:
 
 
 class _Fonts(PDFResourceManager):
-    """Reads the encoding inside a compact font program, which pdfminer leaves aside."""
+    """Reads what pdfminer leaves aside: the encoding inside a compact font program, and the
+    widths a file states for a standard font such as Symbol."""
 
     def get_font(self, objid: object, spec: Any) -> Any:
         known = objid is not None and objid in self._cached_fonts
@@ -143,6 +144,10 @@ class _Fonts(PDFResourceManager):
                 named = _named(encoding) if isinstance(encoding, dict) else set()
                 kept = {code: text for code, text in font.cid2unicode.items() if code in named}
                 font.cid2unicode = {**built_in, **kept}
+        widths, first = resolve1(spec.get("Widths")), resolve1(spec.get("FirstChar"))
+        if not known and widths and isinstance(first, int) and hasattr(font, "cid2unicode"):
+            stated = {first + n: resolve1(width) for n, width in enumerate(widths)}
+            font.widths = {**font.widths, **stated}
         return font
 
 

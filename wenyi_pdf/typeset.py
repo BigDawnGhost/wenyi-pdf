@@ -15,6 +15,7 @@ import typst
 
 from .blocks import Block, PageLayout
 from .geometry import Box
+from .text import is_wide
 from .units import Paragraph
 
 TRACER = "wenyi-pdf:"
@@ -28,6 +29,9 @@ FONTS = {
         "italic": "LXGW WenKai GB",
     },
 }
+_GAP = 0.2
+_CLOSING = "，。；：、！？）》」』】…,.;:!?)]"
+_STOPS = "，。；：、！？（）《》「」『』【】…"
 _ATOM = re.compile(
     r"[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef][，。、；：？！）》」』”’]*|[^\s\u2e80-\u9fff\uff00-\uffef]+\s*|\s+"
 )
@@ -188,6 +192,16 @@ def _groups(paragraph: Paragraph, chain: list[Block]) -> list[dict[str, Any]]:
             round(sum(letters[: i + 1]) / sum(letters) * len(tokens)) for i in range(len(letters))
         ]
         parts = [tokens[a:b] for a, b in zip([0, *ends], ends)]
+    for part in parts[1:]:
+        # "Put (formula), where ...": no line begins with the comma after a displayed formula.
+        while part and (
+            "gap" in part[0] or part[0].get("text", "x")[:1] in tuple(" ，。；：、,.;:")
+        ):
+            if len(part[0].get("text", "")) > 1:
+                part[0] = {**part[0], "text": part[0]["text"].lstrip(" ，。；：、,.;:")}
+                if part[0]["text"]:
+                    break
+            part.pop(0)
     return [
         {"tokens": part, "start": start, "count": size}
         for part, start, size in zip(parts, starts, sizes)
@@ -197,13 +211,13 @@ def _groups(paragraph: Paragraph, chain: list[Block]) -> list[dict[str, Any]]:
 def _tokens(paragraph: Paragraph, split: bool) -> list[dict[str, Any]]:
     output = paragraph.unit.output.with_fallback()
     tokens: list[dict[str, Any]] = []
-    page = paragraph.unit.meta["page"]
-    for run in output.iter_runs():
+    runs = list(output.iter_runs())
+    for number, run in enumerate(runs):
         style: dict[str, Any] = dict(paragraph.whole)
         for span in run.spans:
             style.update(span.data)
         if (link := style.pop("link", None)) is not None:
-            style["tracer"] = f"{TRACER}link/{page}/{link}"
+            style["tracer"] = f"{TRACER}link/{link}"
         if run.placeholder is not None:
             data = run.placeholder.data
             if "shown" in data:
@@ -212,21 +226,44 @@ def _tokens(paragraph: Paragraph, split: bool) -> list[dict[str, Any]]:
             if "note" in data:
                 tokens.append({**style, "text": data["note"], "raised": 1, "note": True})
                 continue
-            item = paragraph.objects[data["object"]]
-            tokens.append(
-                {
-                    "object": True,
-                    "tracer": f"{TRACER}object/{item.id}",
-                    "width": item.box.width,
-                    "height": item.box.height,
-                    "depth": max(0.0, item.box.y1 - item.y),
-                    "size": item.size,
-                }
-            )
-        elif split:
-            tokens.extend({**style, "text": atom} for atom in _ATOM.findall(run.text))
+            for item in paragraph.objects[data["object"]]:
+                if item.gap:
+                    tokens.append({"gap": item.gap})
+                tokens.append(
+                    {
+                        "object": True,
+                        "tracer": f"{TRACER}object/{item.id}",
+                        "width": item.box.width,
+                        "height": item.box.height,
+                        "depth": max(0.0, item.box.y1 - item.y),
+                        "size": item.size,
+                    }
+                )
+            continue
+        text = run.text
+        # Formulas stand a quarter apart from ideographs, whether or not a space was written.
+        after, before = (
+            0 <= other < len(runs)
+            and runs[other].placeholder is not None
+            and "object" in runs[other].placeholder.data
+            for other in (number - 1, number + 1)
+        )
+        if after and is_wide(text.lstrip(" ")[:1]):
+            text = text.lstrip(" ")
+            if text[0] not in _STOPS:
+                tokens.append({"gap": _GAP})
+        spaced = before and is_wide(text.rstrip(" ")[-1:])
+        if spaced:
+            text = text.rstrip(" ")
+        if split:
+            tokens.extend({**style, "text": atom} for atom in _ATOM.findall(text))
         else:
-            tokens.append({**style, "text": run.text})
+            tokens.append({**style, "text": text})
+        if spaced and text[-1] not in _STOPS:
+            tokens.append({"gap": _GAP})
+    for token in tokens:
+        if "gap" in token or token.get("text", "")[:1] in tuple(_CLOSING):
+            token["sticks"] = True
     return tokens
 
 

@@ -12,7 +12,7 @@ import re
 from .text import Line, Word
 
 _STOP = re.compile(r"^[,.;:!?，。；：、]$")
-_OPERATOR = re.compile(r"[=<>≤≥≠≈≃≅∼≡∝∈∉∋⊂⊃⊆⊇∪∩∖+−±∓×·∘∗⊗⊕∧∨¬→←↔↦⇒⇔↪↓↑∣|/∂∇√∞∑∏∫⌊⌋⌈⌉⟨⟩{}]")
+OPERATOR = re.compile(r"[=<>≤≥≠≈≃≅∼≡∝∈∉∋⊂⊃⊆⊇∪∩∖+−±∓×·∘∗⊗⊕∧∨¬→←↔↦⇒⇔↪↓↑∣|/∂∇√∞∑∏∫⌊⌋⌈⌉⟨⟩{}]")
 _PLAIN = re.compile(r"^[\d.,()\[\]{}|/=+\-−–×·<>≤≥≡∈∼'′!*:]+$")
 _NAME = re.compile(
     r"^[(\[]*(?:arccos|arcsin|arctan|arg|cos|cosh|cot|deg|det|dim|div|exp|gcd|hom|im|inf|ker|lcm|lim|"
@@ -79,7 +79,9 @@ def _free_words(words: list[Word], line: Line) -> None:
         if word.formula and _is_prose(word, line):
             gaps = [
                 word.box.x0 - left.box.x1 if left is not None else line.size,
-                right.box.x0 - word.box.x1 if right is not None else line.size,
+                right.box.x0 - word.box.x1
+                if right is not None and not _STOP.match(right.text)
+                else line.size,
             ]
             if min(gaps) > 0.2 * line.size:
                 word.formula = False
@@ -87,7 +89,7 @@ def _free_words(words: list[Word], line: Line) -> None:
 
 def _is_prose(word: Word, line: Line) -> bool:
     level = word.size > 0.85 * line.size and abs(word.y - line.y) < 0.05 * line.size
-    if not level or word.font.math or not word.text.isalpha() or _NAME.match(word.text):
+    if not level or word.font.math or not word.text.isalpha() or word.text == "mod":
         return False
     return len(word.text) > 1 or word.text in "aAI"
 
@@ -107,13 +109,19 @@ def _joins(word: Word, left: Word | None, right: Word | None, line: Line) -> boo
         # A small number after a whole word is the number of a note.
         return before or not _NOTE.match(word.text)
     if _PLAIN.match(word.text):
-        if touches or (before and after):
+        if touches or (before and after) or (before and left.text.endswith("mod")):
             return True
-        return bool(_OPERATOR.search(word.text)) or bool(
-            (before and _OPERATOR.search(left.text[-1:])) or (after and _OPERATOR.match(right.text))
+        if after and right.text.startswith("mod"):
+            return True
+        return bool(OPERATOR.search(word.text)) or bool(
+            (before and OPERATOR.search(left.text[-1:])) or (after and OPERATOR.match(right.text))
         )
     if _NAME.match(word.text):
-        return after or (before and _OPERATOR.search(left.text[-1:]) is not None)
+        if "mod" in word.text:
+            return before or (after and left is not None and left.text.isdigit())
+        # "log b" is set with a thin space, "of rank k" with that of the sentence.
+        thin = after and right.box.x0 - word.box.x1 < 0.25 * line.size
+        return thin or (before and OPERATOR.search(left.text[-1:]) is not None)
     return bool(touches and len(word.text) <= 2 and not word.text.isalpha())
 
 

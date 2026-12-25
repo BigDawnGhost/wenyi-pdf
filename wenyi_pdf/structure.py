@@ -219,14 +219,19 @@ def _mark(words: list[Word], page: Page, regions: Sequence[Region]) -> None:
                 and rule.box.x0 - 1.5 < x < rule.box.x1 + 1.5
             ):
                 word.underline = rule
-    # A rule much longer than the words above it separates; it does not underline.
+    # A rule much longer than the words above it separates, and so does one below words that
+    # stand far apart, such as the numbers of columns; neither underlines.
     covered: dict[int, list[Word]] = defaultdict(list)
     for word in words:
         if word.underline is not None:
             covered[id(word.underline)].append(word)
     for group in covered.values():
         rule = group[0].underline
-        if rule.box.width > 1.15 * union(word.box for word in group).width + 2:
+        printed = sum(word.box.width + 0.3 * word.size for word in group)
+        if (
+            rule.box.width > 1.15 * union(word.box for word in group).width + 2
+            or rule.box.width > 1.6 * printed
+        ):
             for word in group:
                 word.underline = None
 
